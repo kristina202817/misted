@@ -6,157 +6,146 @@ import {
 } from './gl';
 
 /**
- * The condensation. Droplets are baked into two textures once per resize;
- * each frame only composites mirror + fog through the wipe mask.
+ * Turns the state of the glass into a picture. There is no fog layer: the camera
+ * itself is blurred, flattened and slightly whitened by the local fog density, and
+ * droplets bend the view. Droplet shapes are baked into textures once per resize.
  */
 
-// Fine droplets. R = light/shade (0.5 = neutral), G = the droplet's own random
-// order for re-fogging, B = large-scale fog thickness.
-const MICRO_FRAG = `${FRAG_HEAD}
+// RG = offset from the droplet's centre / its radius (the surface normal),
+// B = coverage, A = micro: order of appearance · large: radius / 16.
+const BAKE_HEAD = `${FRAG_HEAD}
 in vec2 uv;
 out vec4 o;
 uniform vec2 uCss;
-uniform float uDpr, uSize, uCoarse, uHighlight, uShadow;
-${NOISE}
-// Nearest droplet in a jittered, tightly packed grid: offset / radius, id.
-vec3 nearest(vec2 p, float cell, int seed) {
-  ivec2 id = ivec2(floor(p / cell));
-  vec3 best = vec3(9.0, 9.0, 0.0);
-  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-    ivec2 c = id + ivec2(x, y);
-    vec2 h = hash2(c + seed);
-    vec2 k = hash2(c + seed + 5077);
-    vec2 d = p - (vec2(c) + 0.5 + (h - 0.5) * 0.8) * cell;
-    d /= cell * mix(0.42, 0.78, k.x);
-    if (dot(d, d) < dot(best.xy, best.xy)) best = vec3(d, k.y);
-  }
-  return best;
-}
-// Light from above left: a pinprick highlight, and a darker lower rim.
-float shade(vec2 d, float soft) {
-  float l = length(d);
-  float spot = 1.0 - smoothstep(0.12, 0.5 + soft, distance(d, vec2(-0.26, 0.32)));
-  float rim = smoothstep(0.5, 0.95, l) * (1.0 - smoothstep(1.0, 1.35, l)) * (0.55 + 0.45 * dot(d, vec2(0.6, -0.8)));
-  return uHighlight * spot - uShadow * rim;
-}
-void main() {
-  vec2 p = uv * uCss;
-  float fine = max(uSize, 2.6 / uDpr);   // never smaller than the screen can draw
-  vec3 m = nearest(p, fine, 11);
-  float id = m.z;
-  // Most droplets are nearly invisible and a few catch the light; that irregularity
-  // is what separates steam from a printed pattern. Some patches stay plain milk.
-  float damp = vnoise(p / 46.0 + 3.0) * 0.6 + vnoise(p / 13.0 + 70.0) * 0.4;
-  float lively = mix(0.45, 1.25, smoothstep(0.25, 0.75, damp));
-  float s = shade(m.xy, 0.12) * mix(0.22, 1.5, pow(fract(id * 91.7), 3.0)) * lively;
-  s += (hash2(ivec2(gl_FragCoord.xy)).x - 0.5) * 0.09;
-
-  // Patches of slightly larger droplets that have already merged.
-  vec3 c = nearest(p, fine * 2.3, 911);
-  if (c.z < uCoarse * 1.7 * damp * damp && length(c.xy) < 1.0) {
-    s = shade(c.xy, 0.0) * mix(0.5, 1.3, fract(c.z * 33.1));
-    id = fract(c.z * 57.31);
-  }
-  float cloud = vnoise(p / 190.0) * 0.5 + vnoise(p / 70.0 + 9.0) * 0.32 + vnoise(p / 21.0 + 4.0) * 0.18;
-  o = vec4(0.5 + s * 0.5, id, cloud, 1.0);
-}`;
-
-// Large droplets. RG = offset from centre / radius, B = coverage, A = radius / 16.
-const LARGE_FRAG = `${FRAG_HEAD}
-in vec2 uv;
-out vec4 o;
-uniform vec2 uCss;
-uniform float uDpr, uDensity, uMin, uMax;
+uniform float uDpr, uMin, uMax, uCoverage;
 ${NOISE}
 vec4 best = vec4(0.5, 0.5, 0.0, 0.0);
-void layer(vec2 p, float cell, float chance, float rMin, float rMax, int seed) {
+float moisture(vec2 p) {
+  return smoothstep(0.22, 0.78, vnoise(p / 105.0 + 5.0) * 0.6 + vnoise(p / 34.0 + 60.0) * 0.4);
+}
+// Jittered grid of slightly irregular, gravity-sagged circles.
+void layer(vec2 p, float cell, float chance, float rMin, float rMax, float skew, int seed) {
   ivec2 id = ivec2(floor(p / cell));
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     ivec2 c = id + ivec2(x, y);
     vec2 h = hash2(c + seed);
     vec2 k = hash2(c + seed + 5077);
-    float damp = vnoise(vec2(c) * cell / 80.0 + float(seed));
-    if (k.x > chance * (0.2 + 1.6 * damp)) continue;
-    vec2 d = p - (vec2(c) + 0.5 + (h - 0.5) * 0.8) * cell;
-    float r = mix(rMin, rMax, k.y * k.y * k.y);
+    vec2 centre = (vec2(c) + 0.5 + (h - 0.5) * 0.9) * cell;
+    float wet = moisture(centre);
+    if (k.x > chance * mix(0.3, 1.45, wet)) continue;
+    float r = mix(rMin, rMax, pow(k.y, skew));
+    vec2 d = p - centre;
     float a = atan(d.y, d.x);
-    float l = length(d) / (r * (1.0 + 0.08 * sin(a * 2.0 + h.x * 6.3) + 0.05 * sin(a * 3.0 + h.y * 6.3)));
-    float aa = 0.8 / (r * uDpr);
+    float shape = 1.0 + 0.09 * sin(a * 2.0 + h.x * 6.3) + 0.06 * sin(a * 3.0 + h.y * 6.3) - 0.04 * sin(a);
+    float l = length(d) / (r * shape);
+    float aa = 0.7 / (r * uDpr);
     float cover = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, l);
-    if (cover > best.b) best = vec4(clamp(d / r, -1.0, 1.0) * 0.5 + 0.5, cover, r / 16.0);
+    if (cover > best.b) best = vec4(clamp(d / (r * shape), -1.0, 1.0) * 0.5 + 0.5, cover, LAYER_ALPHA);
   }
 }
+`;
+
+const MICRO_FRAG = `${BAKE_HEAD.replace('LAYER_ALPHA', 'fract(h.x * 43.7 + k.y * 17.1)')}
 void main() {
   vec2 p = uv * uCss;
-  float mid = mix(uMin, uMax, 0.45) * 0.5;
-  layer(p, 15.0, uDensity * 0.75, uMin * 0.5, mid, 211);
-  layer(p, 47.0, uDensity, mid, uMax * 0.5, 509);
+  layer(p, uMax * 0.8, uCoverage, uMin * 0.5, mix(uMin, uMax, 0.5) * 0.5, 1.4, 11);
+  layer(p, uMax * 1.7, uCoverage * 0.75, mix(uMin, uMax, 0.4) * 0.5, uMax * 0.5, 1.6, 307);
   o = best;
 }`;
+
+const LARGE_FRAG = `${BAKE_HEAD.replace('LAYER_ALPHA', 'r / 16.0')}
+void main() {
+  vec2 p = uv * uCss;
+  float mid = mix(uMin, uMax, 0.35) * 0.5;
+  layer(p, uMin * 4.6, uCoverage * 0.62, uMin * 0.5, mid, 2.0, 211);
+  layer(p, uMax * 4.4, uCoverage * 0.9, mid, uMax * 0.5, 2.2, 509);
+  o = best;
+}`;
+
+/** GLSL: shades a droplet given its normal n, and the light seen through it. */
+export const LENS = `
+uniform float uHighlight, uRimShade;
+vec3 lensShade(vec3 c, vec2 n, float glint) {
+  float l = min(1.0, length(n));
+  vec2 light = vec2(-0.6, 0.8);               // top-left, fixed
+  float away = dot(n, -light);
+  c *= 1.0 - uRimShade * smoothstep(0.55, 1.0, l) * smoothstep(-0.35, 0.9, away);
+  c += uHighlight * glint * (1.0 - smoothstep(0.05, 0.36, distance(n, light * 0.5)));
+  return c;
+}
+`;
 
 const COMPOSITE_FRAG = `${FRAG_HEAD}
 in vec2 uv;
 out vec4 o;
-uniform sampler2D uBlur, uMask, uMicro, uLarge;
+uniform sampler2D uField, uMicro, uLarge, uBlur0, uBlur1, uBlur2;
 uniform vec2 uCss;
-uniform vec3 uFogColor, uTint;
-uniform float uOpacity, uSaturation, uContrast, uUneven, uRimLight, uMagnify, uLargeHighlight, uBurst;
+uniform vec3 uFogColor;
+uniform float uMilk, uBrightness, uContrast, uSaturation, uClean, uRefraction, uMicroOpacity, uEdge, uBurst;
 ${REFLECTION}
+${LENS}
 ${NOISE}
-// Life runs 1 → 0 from the stroke's centre out. Each droplet comes back at its own
-// moment near the end of it, so the glass mists over speck by speck, edges first.
-float stillClear(float life, float order) {
-  float at = order * 0.27;
-  return smoothstep(at, at + 0.11, life);
+// The camera through fog of density d: blur radius grows smoothly with it.
+vec3 through(vec2 p, float d) {
+  float level = d * 3.0;
+  if (level <= 0.01) return mirrored(p);
+  if (level < 1.0) return mix(mirrored(p), texture(uBlur0, p).rgb, level);
+  if (level < 2.0) return mix(texture(uBlur0, p).rgb, texture(uBlur1, p).rgb, level - 1.0);
+  return mix(texture(uBlur1, p).rgb, texture(uBlur2, p).rgb, level - 2.0);
+}
+vec3 haze(vec3 c, float d, float milk) {
+  c = (c - 0.5) * mix(1.0, uContrast, d) + 0.5;
+  c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, mix(1.0, uSaturation, d));
+  c *= mix(uClean, uBrightness, d);
+  return mix(c, uFogColor, milk * d);
 }
 void main() {
+  vec4 f = texture(uField, uv);
+  float d = f.r;
+  float milk = uMilk + uBurst * d;
+  vec3 c = haze(through(uv, d), d, milk);
+
+  // Micro-condensation: each droplet a lens on the softened scene. It comes back only
+  // once there's a good haze, droplet by droplet.
   vec4 micro = texture(uMicro, uv);
-  vec4 large = texture(uLarge, uv);
-  vec4 m = texture(uMask, uv);            // life, shape · and the same pair being dismissed
-  float order = micro.g;
-  float beaded = (order - 0.5) * 0.13;
-
-  vec2 shape = vec2(m.g, m.a);
-  vec2 open = smoothstep(0.38, 0.7, shape + beaded * step(0.01, shape));
-  float clear = max(open.x * stillClear(m.r, order), open.y * stillClear(m.b, order));
-
-  // Clean mirror: true colours behind a sheet of cool glass.
-  vec3 c = mirrored(uv) * uTint;
-
-  if (clear < 0.999) {
-    // The same reflection, scattered by the fog.
-    vec3 b = texture(uBlur, uv).rgb;
-    float grey = dot(b, vec3(0.299, 0.587, 0.114));
-    b = mix(vec3(grey), b, uSaturation);
-    b = (b - 0.5) * uContrast + 0.5;
-    float veil = uOpacity * (1.0 + (micro.b - 0.5) * 2.0 * uUneven);
-    veil = mix(veil, 1.0, uBurst);
-    vec3 steam = mix(b, uFogColor, clamp(veil, 0.0, 1.0));
-
-    // Condensation pushed aside by the finger, piled in a thin bright rim.
-    float s = max(m.g, m.a);
-    float life = max(m.r, m.b);
-    float rim = smoothstep(0.0, 0.2, s) * (1.0 - smoothstep(0.4, 0.72, s)) * smoothstep(0.08, 0.4, life);
-    steam = mix(steam, vec3(0.965, 0.98, 0.99), uRimLight * rim * (0.6 + 0.7 * order));
-
-    float grain = (micro.r - 0.5) * 2.0;
-    steam += grain * (0.45 + 0.75 * grey) * (1.0 + 0.35 * rim);
-
-    // Large droplets: little magnifiers that see the sharp reflection.
-    if (large.b > 0.0) {
-      vec2 n = large.rg * 2.0 - 1.0;
-      float l = min(1.0, length(n));
-      vec2 back = n * large.a * 16.0 * (1.0 - 1.0 / uMagnify) / uCss;
-      vec3 lens = mirrored(uv - back);
-      // Tiny ones are still mostly fog; big ones are clear water.
-      lens = mix(lens, steam, mix(0.72, 0.25, smoothstep(0.08, 0.2, large.a)));
-      lens *= 1.0 - 0.26 * smoothstep(0.55, 1.0, l) * (0.65 - 0.35 * dot(n, vec2(0.5, -0.85)));
-      lens += 0.26 * smoothstep(0.45, 0.85, l) * max(0.0, dot(n, vec2(0.5, -0.85)));
-      lens += uLargeHighlight * (1.0 - smoothstep(0.08, 0.32, distance(n, vec2(-0.32, 0.4))));
-      steam = mix(steam, lens, large.b * (1.0 - uBurst) * (1.0 - smoothstep(0.0, 0.1, s * life)));
-    }
-    c = mix(steam, c, clear);
+  float ready = smoothstep(0.5 + 0.35 * micro.a, 0.66 + 0.34 * micro.a, d);
+  if (micro.b * ready > 0.0) {
+    vec2 n = micro.rg * 2.0 - 1.0;
+    vec3 lens = texture(uBlur0, uv - n * uRefraction * 0.75 / uCss).rgb;
+    lens = haze(lens, d, milk * 0.75);
+    lens = lensShade(lens, n, 0.55 * micro.a * micro.a + 0.08);
+    c = mix(c, lens, micro.b * ready * uMicroOpacity);
   }
+
+  // Larger drops: clear water, so they see the scene sharp. Whether one exists is decided
+  // at its centre, so a wipe never slices a drop in half.
+  vec4 large = texture(uLarge, uv);
+  if (large.b > 0.0) {
+    vec2 n = large.rg * 2.0 - 1.0;
+    float r = large.a * 16.0;
+    float there = smoothstep(0.82, 0.95, texture(uField, uv - n * r / uCss).r);
+    if (there > 0.0) {
+      vec2 bend = n * (0.55 + 0.45 * dot(n, n)) * (uRefraction + r * 5.0);
+      vec3 lens = haze(mirrored(uv - bend / uCss), 0.35, milk);
+      lens = lensShade(lens, n, 1.0);
+      c = mix(c, lens, large.b * there * smoothstep(1.0, 2.4, r) * 0.9);
+    }
+  }
+
+  // Pushed-aside water: a thin liquid ridge that bends the view and catches the light.
+  if (f.g > 0.02) {
+    vec2 px = 1.0 / uCss;
+    vec2 slope = vec2(
+      texture(uField, uv + vec2(px.x, 0.0)).g - texture(uField, uv - vec2(px.x, 0.0)).g,
+      texture(uField, uv + vec2(0.0, px.y)).g - texture(uField, uv - vec2(0.0, px.y)).g);
+    float wet = smoothstep(0.06, 0.4, f.g) * uEdge;
+    vec3 film = mix(mirrored(uv + slope * uRefraction / uCss), c, 0.65);
+    float facing = dot(slope, vec2(0.6, -0.8));
+    film *= 1.0 - 0.22 * clamp(-facing * 2.0, 0.0, 1.0);
+    film += uHighlight * 0.28 * pow(clamp(facing * 2.0, 0.0, 1.0), 2.0);
+    c = mix(c, film, wet);
+  }
+
   c += (hash2(ivec2(gl_FragCoord.xy)).x - 0.5) / 255.0;
   o = vec4(c, 1.0);
 }`;
@@ -178,54 +167,46 @@ export class Fog {
 
   resize(width: number, height: number, dpr: number): void {
     const { gl } = this;
-    const { condensation: k } = config;
+    const { droplets: k } = config;
     this.width = width;
     this.height = height;
     disposeTarget(gl, this.micro);
     disposeTarget(gl, this.large);
-    this.micro = createTarget(gl, width * dpr, height * dpr, false);
-    this.large = createTarget(gl, width * dpr, height * dpr, false);
     gl.disable(gl.BLEND);
-
-    bindTarget(gl, this.micro);
-    this.bakeMicro.use()
-      .f('uCss', width, height)
-      .f('uDpr', dpr)
-      .f('uSize', k.microSize)
-      .f('uCoarse', k.coarse)
-      .f('uHighlight', k.microHighlight)
-      .f('uShadow', k.microShadow);
-    drawFullscreen(gl);
-
-    bindTarget(gl, this.large);
-    this.bakeLarge.use()
-      .f('uCss', width, height)
-      .f('uDpr', dpr)
-      .f('uDensity', k.largeDensity)
-      .f('uMin', k.largeMin)
-      .f('uMax', k.largeMax);
-    drawFullscreen(gl);
+    const bake = (program: Program, min: number, max: number, coverage: number) => {
+      const target = createTarget(gl, width * dpr, height * dpr, false);
+      bindTarget(gl, target);
+      program.use().f('uCss', width, height).f('uDpr', dpr).f('uMin', min).f('uMax', max).f('uCoverage', coverage);
+      drawFullscreen(gl);
+      return target;
+    };
+    this.micro = bake(this.bakeMicro, k.microMin, k.microMax, k.microCoverage);
+    this.large = bake(this.bakeLarge, k.largeMin, k.largeMax, k.largeCoverage);
   }
 
-  /** Draws the finished mirror into the currently bound framebuffer. burst: 0–1 extra steam. */
-  render(background: Background, mask: WebGLTexture, burst: number): void {
-    const { fog, glass, condensation } = config;
+  /** Draws the finished mirror into the currently bound framebuffer. burst: extra steam, 0–1. */
+  render(background: Background, field: WebGLTexture, burst: number): void {
+    const { fog, glass, droplets, water } = config;
     this.gl.disable(this.gl.BLEND);
     background.apply(this.composite.use(), 0)
-      .tex('uBlur', 1, background.blurred)
-      .tex('uMask', 2, mask)
-      .tex('uMicro', 3, this.micro!.texture)
-      .tex('uLarge', 4, this.large!.texture)
+      .tex('uBlur0', 1, background.blurred(0))
+      .tex('uBlur1', 2, background.blurred(1))
+      .tex('uBlur2', 3, background.blurred(2))
+      .tex('uField', 4, field)
+      .tex('uMicro', 5, this.micro!.texture)
+      .tex('uLarge', 6, this.large!.texture)
       .f('uCss', this.width, this.height)
       .f('uFogColor', ...hexToRgb(fog.color))
-      .f('uTint', ...hexToRgb(glass.tint))
-      .f('uOpacity', fog.opacity)
-      .f('uSaturation', fog.saturation)
+      .f('uMilk', fog.milk)
+      .f('uBrightness', fog.brightness)
       .f('uContrast', fog.contrast)
-      .f('uUneven', fog.unevenness)
-      .f('uRimLight', glass.rimLight)
-      .f('uMagnify', condensation.magnify)
-      .f('uLargeHighlight', condensation.largeHighlight)
+      .f('uSaturation', fog.saturation)
+      .f('uClean', glass.clean)
+      .f('uRefraction', droplets.refraction)
+      .f('uMicroOpacity', droplets.microOpacity)
+      .f('uHighlight', droplets.highlight)
+      .f('uRimShade', droplets.rimShade)
+      .f('uEdge', water.edge)
       .f('uBurst', burst);
     drawFullscreen(this.gl);
   }

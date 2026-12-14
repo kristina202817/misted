@@ -1,7 +1,11 @@
 import { config } from './config';
 import { DROP_STRIDE, recenter, type Segment } from './types';
 
-/** Loose water on the glass: beads along stroke edges and drops that run down. */
+/**
+ * Loose water on the glass. The finger turns fog into water and carries it along;
+ * some is left behind and runs down the clean glass until it meets the fog below,
+ * where it pools. A pool that gets heavy enough becomes a running drop.
+ */
 
 interface Bead {
   x: number; y: number; r: number;
@@ -21,35 +25,39 @@ interface Drip {
   trailX: number; trailY: number;
 }
 
-/** A point on a stroke: d is the distance along it, t the time in seconds. */
-interface TrackPoint { x: number; y: number; r: number; d: number; t: number }
+/** Water resting on the rim, measured in px² of wiped fog. */
+interface Pool { x: number; y: number; amount: number; needed: number }
 
 interface Track {
-  points: TrackPoint[];
-  /** Radius at touch-down, the normal width to compare against. */
-  baseRadius: number;
+  /** Water the finger is pushing along. */
+  carried: number;
+  lastMove: number;
   /** Drips already started by this stroke. */
-  started: number;
+  drips: number;
+  path: Segment[];
 }
 
 const CELL = 4;
+/** Distance over which the finger loses most of the water it carries. */
+const CARRY_DISTANCE = 60;
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
-const smooth = (t: number) => {
-  const c = Math.min(1, Math.max(0, t));
-  return c * c * (3 - 2 * c);
-};
+const clamp = (t: number) => Math.min(1, Math.max(0, t));
+const smooth = (t: number) => { const c = clamp(t); return c * c * (3 - 2 * c); };
+/** Turns an average like 2.3 into 2 or 3. */
+const roughly = (n: number) => Math.floor(n) + (Math.random() < n % 1 ? 1 : 0);
 
 export class Drips {
   private beads: Bead[] = [];
   private drips: Drip[] = [];
+  private pools: Pool[] = [];
   private tracks = new Map<number, Track>();
   private width = 1;
   private height = 1;
   private now = 0;
-  /** Coarse grid of when each cell was last wiped, so beads avoid clear glass. */
+  /** When each coarse cell was last wiped; tells how much fog is there to turn into water. */
   private wipedAt = new Float32Array(1);
   private cols = 1;
-  private packed = new Float32Array((config.glass.maxBeads + 64) * DROP_STRIDE);
+  private packed = new Float32Array((config.water.maxBeads + 64) * DROP_STRIDE);
 
   constructor(private emitTrail: (segment: Segment) => void) {}
 
@@ -59,6 +67,7 @@ export class Drips {
     for (const b of this.beads) { b.x += dx; b.y += dy; }
     for (const d of this.drips) { d.x += dx; d.y += dy; d.trailX += dx; d.trailY += dy; }
     this.tracks.clear();
+    this.pools = [];
     this.width = width;
     this.height = height;
     this.cols = Math.ceil(width / CELL) + 1;
@@ -67,53 +76,43 @@ export class Drips {
 
   /** The finger moved along this segment. */
   wipe(id: number, s: Segment): void {
-    this.sweep(s);
-    const dx = s.bx - s.ax;
-    const dy = s.by - s.ay;
-    const length = Math.hypot(dx, dy);
-    const { glass } = config;
-
-    if (length > 0.01) {
-      const expected = (length / 100) * glass.beadsPer100px;
-      let count = Math.floor(expected) + (Math.random() < expected % 1 ? 1 : 0);
-      while (count-- > 0) {
-        const t = Math.random();
-        const side = Math.random() < 0.5 ? -1 : 1;
-        const off = (s.ra + (s.rb - s.ra) * t) * rand(0.9, 1.12) * side;
-        const x = s.ax + dx * t - (dy / length) * off;
-        const y = s.ay + dy * t + (dx / length) * off;
-        if (this.recentlyWiped(x, y)) continue;
-        this.addBead(x, y, glass.beadMin + (glass.beadMax - glass.beadMin) * Math.random() ** 3);
-      }
-    }
-
     const t = performance.now() / 1000;
     let track = this.tracks.get(id);
-    if (!track) {
-      track = { points: [{ x: s.ax, y: s.ay, r: s.ra, d: 0, t }], baseRadius: s.ra, started: 0 };
-      this.tracks.set(id, track);
-    }
-    const d = track.points[track.points.length - 1].d + length;
-    track.points.push({ x: s.bx, y: s.by, r: s.rb, d, t });
-    // Long continuous handwriting starts dripping before the finger lifts.
-    if (d > 520) {
-      this.startDrips(track);
-      track.points = [{ x: s.bx, y: s.by, r: s.rb, d: 0, t }];
-    }
+    if (!track) this.tracks.set(id, (track = { carried: 0, lastMove: t, drips: 0, path: [] }));
+
+    // Resting lets go of the water before the finger moves on.
+    if (t - track.lastMove > config.drips.pauseSeconds) this.deposit(track, s.ax, s.ay, track.carried * 0.8);
+    track.lastMove = t;
+    track.path.push(s);
+
+    track.carried += this.sweep(s);
+    const length = Math.hypot(s.bx - s.ax, s.by - s.ay);
+    this.deposit(track, s.bx, s.by, track.carried * (1 - Math.exp(-length / CARRY_DISTANCE)));
+    this.beadRim(s, length);
   }
 
   endStroke(id: number): void {
     const track = this.tracks.get(id);
     this.tracks.delete(id);
-    if (!track) return;
-    // The finger may have rested before lifting.
-    track.points.push({ ...track.points[track.points.length - 1], t: performance.now() / 1000 });
-    this.startDrips(track);
+    if (!track?.path.length) return;
+    const end = track.path[track.path.length - 1];
+    this.deposit(track, end.bx, end.by, track.carried);
+
+    // A finger never dries glass completely: specks of water stay on the clean surface.
+    for (const s of track.path) {
+      const length = Math.hypot(s.bx - s.ax, s.by - s.ay);
+      for (let n = roughly((length / 100) * config.water.residuePer100px); n > 0; n--) {
+        const a = rand(0, Math.PI * 2);
+        const off = s.ra * 0.7 * Math.sqrt(Math.random());
+        this.addBead(s.ax + Math.cos(a) * off, s.ay + Math.sin(a) * off, rand(0.5, 1.1));
+      }
+    }
   }
 
   dismissAll(): void {
     for (const d of this.drips) if (d.gather > 0) this.beads.push(this.toBead(d));
     this.drips = [];
+    this.pools = [];
     for (const b of this.beads) if (b.fading < 0) b.fading = 0;
     this.tracks.clear();
     this.wipedAt.fill(-1e6);
@@ -121,7 +120,11 @@ export class Drips {
 
   update(realDt: number): void {
     this.now += realDt;
-    this.updateBeads(realDt);
+    this.beads = this.beads.filter((b) => {
+      b.age += realDt;
+      if (b.fading >= 0) b.fading += realDt;
+      return b.age < b.life && b.fading < config.refog.wipeAllSeconds;
+    });
     const dt = Math.min(realDt, 0.05);
     this.drips = this.drips.filter((d) => this.updateDrip(d, dt));
   }
@@ -140,7 +143,7 @@ export class Drips {
     for (const b of this.beads) {
       const out = b.fading >= 0 ? 1 - smooth(b.fading / config.refog.wipeAllSeconds) : 1;
       const alive = smooth(b.age / 0.35) * (1 - smooth((b.age / b.life - 0.7) / 0.3)) * out;
-      if (alive > 0.02) push(b.x, b.y, b.r * (0.35 + 0.65 * alive), b.stretch, Math.min(1, alive * 2), b.seed);
+      if (alive > 0.02) push(b.x, b.y, b.r * (0.5 + 0.5 * alive), b.stretch, Math.min(1, alive * 1.5), b.seed);
     }
     for (const d of this.drips) {
       if (d.delay > 0) continue;
@@ -151,33 +154,48 @@ export class Drips {
     return { drops: packed, dropCount: n };
   }
 
-  private addBead(x: number, y: number, r: number, stretch = rand(0.95, 1.15)): void {
-    if (this.beads.length >= config.glass.maxBeads) this.beads.shift();
-    const life = config.refog.seconds * rand(0.6, 1.1);
+  private addBead(x: number, y: number, r: number, stretch = rand(0.95, 1.2)): void {
+    if (this.beads.length >= config.water.maxBeads) this.beads.shift();
+    const life = config.refog.seconds * rand(0.55, 1);
     this.beads.push({ x, y, r, stretch, seed: Math.random(), age: 0, life, fading: -1 });
   }
 
-  private toBead(d: Drip): Bead {
-    return {
-      x: d.x, y: d.y + d.r * 0.5, r: this.dripRadius(d) * smooth(d.gather / d.gatherFor), stretch: 1.16,
-      seed: d.seed, age: 1, life: config.refog.seconds * rand(0.8, 1.2), fading: -1,
-    };
+  /** Surface tension gathers the wet edge into beads, mostly on the lower side. */
+  private beadRim(s: Segment, length: number): void {
+    if (length < 0.01) return;
+    const { water } = config;
+    const nx = -(s.by - s.ay) / length;
+    const ny = (s.bx - s.ax) / length;
+    for (let n = roughly((length / 100) * water.beadsPer100px); n > 0; n--) {
+      const lower = ny >= 0 ? 1 : -1;
+      const side = Math.random() < 0.5 + 0.3 * Math.abs(ny) ? lower : -lower;
+      const t = Math.random();
+      const off = (s.ra + (s.rb - s.ra) * t + rand(0, 4)) * side;
+      const x = s.ax + (s.bx - s.ax) * t + nx * off;
+      const y = s.ay + (s.by - s.ay) * t + ny * off;
+      if (this.fogAt(x, y) < 0.6) continue;
+      this.addBead(x, y, water.beadMin + (water.beadMax - water.beadMin) * Math.random() ** 2.4);
+    }
   }
 
-  private updateBeads(dt: number): void {
-    this.beads = this.beads.filter((b) => {
-      b.age += dt;
-      if (b.fading >= 0) b.fading += dt;
-      return b.age < b.life && b.fading < config.refog.wipeAllSeconds;
-    });
+  /** 0 = just wiped, 1 = fogged. Mirrors the density texture closely enough to count water. */
+  private fogAt(x: number, y: number): number {
+    const i = Math.floor(y / CELL) * this.cols + Math.floor(x / CELL);
+    return clamp((this.now - (this.wipedAt[i] ?? -1e6)) / config.refog.seconds);
   }
 
-  /** The finger takes loose water with it, and marks the glass as wiped. */
-  private sweep(s: Segment): void {
-    const reach = Math.max(s.ra, s.rb) * 0.78;
+  /** Clears loose water and fog under the finger; returns how much water that makes. */
+  private sweep(s: Segment): number {
+    const reach = Math.max(s.ra, s.rb) * 0.85;
     const hit = (x: number, y: number) => distanceToSegment(x, y, s) < reach;
+    let amount = 0;
     this.beads = this.beads.filter((b) => !hit(b.x, b.y));
     this.drips = this.drips.filter((d) => !hit(d.x, d.y));
+    this.pools = this.pools.filter((p) => {
+      if (!hit(p.x, p.y)) return true;
+      amount += p.amount;
+      return false;
+    });
 
     const rows = this.wipedAt.length / this.cols;
     const x0 = Math.max(0, Math.floor((Math.min(s.ax, s.bx) - reach) / CELL));
@@ -186,67 +204,63 @@ export class Drips {
     const y1 = Math.min(rows - 1, Math.ceil((Math.max(s.ay, s.by) + reach) / CELL));
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
-        if (hit((x + 0.5) * CELL, (y + 0.5) * CELL)) this.wipedAt[y * this.cols + x] = this.now;
+        const cx = (x + 0.5) * CELL;
+        const cy = (y + 0.5) * CELL;
+        if (!hit(cx, cy)) continue;
+        amount += CELL * CELL * this.fogAt(cx, cy);
+        this.wipedAt[y * this.cols + x] = this.now;
       }
     }
+    return amount;
   }
 
-  private recentlyWiped(x: number, y: number): boolean {
-    const i = Math.floor(y / CELL) * this.cols + Math.floor(x / CELL);
-    return this.now - (this.wipedAt[i] ?? -1e6) < config.refog.seconds * 0.6;
+  /** Leaves water at a spot; it runs down the clean glass and pools where the fog begins. */
+  private deposit(track: Track, x: number, y: number, amount: number): void {
+    if (amount < 1) return;
+    track.carried -= amount;
+    while (y < this.height && this.fogAt(x, y) < 0.3) y += CELL;
+    if (y >= this.height) return;
+
+    let pool = this.pools.find((p) => Math.abs(p.x - x) < 13 && Math.abs(p.y - y) < 14);
+    if (pool) {
+      const share = amount / (pool.amount + amount);
+      pool.x += (x - pool.x) * share;
+      pool.y = Math.max(pool.y, y);
+      pool.amount += amount;
+    } else {
+      pool = { x, y, amount, needed: config.drips.waterNeeded * rand(0.75, 1.35) };
+      this.pools.push(pool);
+      if (this.pools.length > 200) this.pools.shift();
+    }
+    if (pool.amount >= pool.needed) this.startDrip(track, pool);
   }
 
-  /** Water only collects where the finger rested, or along wide strokes. */
-  private startDrips(track: Track): void {
+  private startDrip(track: Track, pool: Pool): void {
     const { drips } = config;
-    const { points, baseRadius } = track;
-    const candidates: { p: TrackPoint; score: number }[] = [];
-    let wideLength = 0;
-
-    points.forEach((p, i) => {
-      // How long the finger stayed within a few pixels of this point.
-      let j = i;
-      while (j + 1 < points.length && points[j + 1].d - p.d < 7) j++;
-      const rested = points[j].t - p.t;
-      if (rested >= drips.pauseSeconds) candidates.push({ p, score: 10 + rested });
-
-      const wide = p.r / baseRadius >= drips.wideFrom;
-      if (!wide) return;
-      if (i > 0) wideLength += p.d - points[i - 1].d;
-      // Water in a wide stroke runs to its lowest points.
-      let low = 0;
-      for (const dir of [-1, 1]) {
-        let k = i;
-        while (points[k + dir] && Math.abs(points[k].d - p.d) < 14) k += dir;
-        low += Math.max(-1, Math.min(1, (p.y - points[k].y) / 8));
-      }
-      candidates.push({ p, score: low + Math.random() });
+    if (track.drips >= drips.maxPerStroke || this.drips.length >= drips.maxActive) return;
+    if (this.drips.some((d) => Math.abs(d.x - pool.x) < 16 && Math.abs(d.y - pool.y) < 50)) return;
+    track.drips++;
+    this.pools = this.pools.filter((p) => p !== pool);
+    const weight = clamp(pool.amount / pool.needed - 1 + rand(0, 0.7));
+    this.drips.push({
+      x: pool.x + rand(-2, 2), y: pool.y - 2, seed: Math.random(),
+      r: drips.sizeMin + (drips.sizeMax - drips.sizeMin) * weight,
+      delay: rand(0, 0.5), gather: 0, gatherFor: rand(drips.gatherMin, drips.gatherMax),
+      v: 0, travelled: 0, pause: 0,
+      length: this.height * (drips.lengthMin + (drips.lengthMax - drips.lengthMin) * clamp(weight * 0.6 + rand(0, 0.5))),
+      trailX: pool.x, trailY: pool.y - 6,
     });
-    candidates.sort((a, b) => b.score - a.score);
+  }
 
-    const expected = (wideLength / 100) * drips.widePer100px * rand(0.6, 1.4);
-    let fromWide = Math.floor(expected) + (Math.random() < expected % 1 ? 1 : 0);
-    const chosen: TrackPoint[] = [];
-    for (const { p, score } of candidates) {
-      if (track.started >= drips.maxPerStroke || this.drips.length >= drips.maxActive) break;
-      if (score < 10 && fromWide <= 0) break;
-      if (chosen.some((c) => Math.hypot(c.x - p.x, c.y - p.y) < 34)) continue;
-      if (this.drips.some((d) => Math.abs(d.x - p.x) < 14 && Math.abs(d.y - p.y) < 40)) continue;
-      if (score < 10) fromWide--;
-      chosen.push(p);
-      track.started++;
-      this.drips.push({
-        x: p.x + rand(-2, 2), y: p.y + p.r * 0.85, r: rand(drips.sizeMin, drips.sizeMax), seed: Math.random(),
-        delay: rand(0.05, 0.5) + (chosen.length - 1) * rand(0.2, 0.9),
-        gather: 0, gatherFor: rand(drips.gatherMin, drips.gatherMax),
-        v: 0, travelled: 0, length: this.height * rand(drips.lengthMin, drips.lengthMax), pause: 0,
-        trailX: p.x, trailY: p.y,
-      });
-    }
+  private toBead(d: Drip): Bead {
+    return {
+      x: d.x, y: d.y + d.r * 0.5, r: this.dripRadius(d) * smooth(d.gather / d.gatherFor), stretch: 1.16,
+      seed: d.seed, age: 1, life: config.refog.seconds * rand(0.7, 1), fading: -1,
+    };
   }
 
   private dripRadius(d: Drip): number {
-    return d.r * (1 - 0.4 * Math.min(1, d.travelled / d.length));
+    return d.r * (1 - 0.35 * Math.min(1, d.travelled / d.length));
   }
 
   /** Returns false once the drop has come to rest or left the screen. */
@@ -271,10 +285,11 @@ export class Drips {
     const r = this.dripRadius(d);
     const gap = d.y - d.trailY;
     if (gap > 1.2) {
-      const w = r * drips.trailWidth;
+      // The trail swells and narrows a little as the drop sticks and slips.
+      const w = r * drips.trailWidth * (0.85 + 0.2 * Math.sin(d.y * 0.11 + d.seed * 20));
       this.emitTrail({ ax: d.trailX, ay: d.trailY, bx: d.x, by: d.y, ra: w, rb: w, strength: drips.trailClarity });
-      if (d.travelled > 10 && Math.random() < gap * 0.022) {
-        this.addBead(d.trailX + rand(-1, 1), d.trailY - r, rand(0.6, 1.3), rand(1, 1.5));
+      if (d.travelled > 10 && Math.random() < gap * 0.03) {
+        this.addBead(d.trailX + rand(-1.2, 1.2), d.trailY - r, rand(0.6, 1.4), rand(1, 1.6));
       }
       d.trailX = d.x;
       d.trailY = d.y;
@@ -297,6 +312,6 @@ function distanceToSegment(x: number, y: number, s: Segment): number {
   const dx = s.bx - s.ax;
   const dy = s.by - s.ay;
   const len2 = dx * dx + dy * dy;
-  const t = len2 ? Math.min(1, Math.max(0, ((x - s.ax) * dx + (y - s.ay) * dy) / len2)) : 0;
+  const t = len2 ? clamp(((x - s.ax) * dx + (y - s.ay) * dy) / len2) : 0;
   return Math.hypot(x - s.ax - dx * t, y - s.ay - dy * t);
 }

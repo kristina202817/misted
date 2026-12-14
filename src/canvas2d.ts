@@ -6,10 +6,7 @@ import { DROP_STRIDE, recenter, type Frame, type Renderer, type Segment } from '
 /** Simplified Canvas 2D version of the mirror, for browsers without WebGL2. */
 
 interface Layer { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D }
-interface LiveSegment extends Segment { age: number; rate: number; dismissed: boolean }
-
-/** Clearness thresholds; nested strokes at each one build a soft edge. */
-const LEVELS = [0.1, 0.16, 0.24, 0.34];
+interface LiveSegment extends Segment { age: number; dismissed: boolean }
 
 const rgba = ([r, g, b]: number[], a: number) =>
   `rgba(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)},${a})`;
@@ -34,7 +31,6 @@ export class Canvas2DRenderer implements Renderer {
   private droplets!: Layer;
   private steam!: Layer;
   private cut!: Layer;
-  private rim!: Layer;
   private scratch!: Layer;
   private segments: LiveSegment[] = [];
   private sinceRoom = Infinity;
@@ -63,15 +59,13 @@ export class Canvas2DRenderer implements Renderer {
     this.blurred = makeLayer(width / 8, height / 8);
     this.steam = makeLayer(width * this.dpr, height * this.dpr);
     this.cut = makeLayer(width, height);
-    this.rim = makeLayer(width, height);
     this.scratch = makeLayer(width, height);
     this.droplets = this.bakeDroplets();
     this.sinceRoom = this.sinceMask = Infinity;
   }
 
   wipe(segment: Segment): void {
-    const u = config.refog.unevenness;
-    this.segments.push({ ...segment, age: 0, rate: 1 + (Math.random() * 2 - 1) * u, dismissed: false });
+    this.segments.push({ ...segment, age: 0, dismissed: false });
     if (this.segments.length > 4000) this.segments.shift();
     this.sinceMask = Infinity;
   }
@@ -90,9 +84,9 @@ export class Canvas2DRenderer implements Renderer {
     }
     const wiping = this.segments.some((s) => s.dismissed);
     for (const s of this.segments) {
-      s.age += s.dismissed ? dt / refog.wipeAllSeconds : (dt * 0.9 * s.rate) / refog.seconds;
+      s.age += s.dismissed ? dt / refog.wipeAllSeconds : dt / refog.seconds;
     }
-    this.segments = this.segments.filter((s) => s.strength - s.age > LEVELS[0]);
+    this.segments = this.segments.filter((s) => s.age < 1);
     if ((this.sinceMask += dt) > (wiping ? 0 : 0.12)) {
       this.sinceMask = 0;
       this.drawMask();
@@ -104,13 +98,10 @@ export class Canvas2DRenderer implements Renderer {
     steam.globalCompositeOperation = 'source-over';
     steam.imageSmoothingQuality = 'high';
     steam.drawImage(this.blurred.canvas, 0, 0, width, height);
-    const veil = fog.opacity + (1 - fog.opacity) * refog.steamBurst * Math.sin(this.burst * Math.PI);
+    const veil = fog.milk + 0.06 + 0.16 * Math.sin(this.burst * Math.PI);
     steam.fillStyle = rgba(hexToRgb(fog.color), veil);
     steam.fillRect(0, 0, width, height);
     steam.drawImage(this.droplets.canvas, 0, 0, width, height);
-    steam.globalAlpha = config.glass.rimLight;
-    steam.drawImage(this.rim.canvas, 0, 0);
-    steam.globalAlpha = 1;
     steam.globalCompositeOperation = 'destination-out';
     steam.drawImage(this.cut.canvas, 0, 0);
 
@@ -155,62 +146,57 @@ export class Canvas2DRenderer implements Renderer {
     }
   }
 
-  /** Ageing narrows every level, so edges mist over first. */
+  /** Strokes of the same age share one opacity, so a line fades as a whole. */
   private drawMask(): void {
-    const { scratch, cut, rim, width, height } = this;
+    const { scratch, cut, width, height } = this;
     cut.ctx.clearRect(0, 0, width, height);
-    rim.ctx.clearRect(0, 0, width, height);
-    if (!this.segments.length) return;
-
-    const trace = (target: Layer, level: number, grow: number, alpha: number) => {
+    const groups = new Map<number, LiveSegment[]>();
+    for (const s of this.segments) {
+      const key = Math.round(Math.cos((s.age * Math.PI) / 2) * s.strength * 20) / 20;
+      groups.set(key, [...(groups.get(key) ?? []), s]);
+    }
+    for (const [alpha, segments] of [...groups].sort((a, b) => a[0] - b[0])) {
       const { ctx } = scratch;
       ctx.clearRect(0, 0, width, height);
       ctx.strokeStyle = '#fff';
       ctx.lineCap = 'round';
-      for (const s of this.segments) {
-        const left = 1 - (level + s.age) / s.strength;
-        if (left <= 0) continue;
-        ctx.lineWidth = (s.ra + s.rb) * Math.pow(left, 0.4) + grow;
+      for (const s of segments) {
+        ctx.lineWidth = s.ra + s.rb;
         ctx.beginPath();
         ctx.moveTo(s.ax, s.ay);
         ctx.lineTo(s.bx + 0.01, s.by);
         ctx.stroke();
       }
-      target.ctx.globalAlpha = alpha;
-      target.ctx.drawImage(scratch.canvas, 0, 0);
-    };
-    // Alphas 1/4, 1/3, 1/2, 1 stack up to even steps of opacity.
-    LEVELS.forEach((level, i) => trace(cut, level, 0, 1 / (LEVELS.length - i)));
-    trace(rim, LEVELS[0], 4, 1);
+      cut.ctx.globalAlpha = alpha;
+      if ('filter' in cut.ctx) cut.ctx.filter = `blur(${config.brush.feather / 4}px)`;
+      cut.ctx.drawImage(scratch.canvas, 0, 0);
+    }
   }
 
   private bakeDroplets(): Layer {
     const { width, height, dpr } = this;
     const layer = makeLayer(width * dpr, height * dpr);
     const { ctx } = layer;
-    const { condensation: k } = config;
-
-    const image = ctx.createImageData(layer.canvas.width, layer.canvas.height);
-    for (let i = 0; i < image.data.length; i += 4) {
-      const v = Math.random();
-      image.data[i] = image.data[i + 1] = image.data[i + 2] = v > 0.5 ? 255 : 70;
-      image.data[i + 3] = Math.abs(v - 0.5) * 190 * (v > 0.5 ? k.microHighlight : k.microShadow);
-    }
-    ctx.putImageData(image, 0, 0);
-
+    const { droplets: k } = config;
     ctx.scale(dpr, dpr);
-    for (let i = 0; i < ((width * height) / 420) * k.largeDensity; i++) {
-      const r = (k.largeMin + Math.random() ** 3 * (k.largeMax - k.largeMin)) / 2;
+    const drop = (r: number, opacity: number) => {
       const x = Math.random() * width;
       const y = Math.random() * height;
-      ctx.fillStyle = 'rgba(70,84,94,0.3)';
+      ctx.fillStyle = `rgba(60,72,80,${0.16 * opacity})`;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = `rgba(255,255,255,${k.largeHighlight})`;
+      ctx.fillStyle = `rgba(255,255,255,${k.highlight * opacity})`;
       ctx.beginPath();
-      ctx.arc(x - r * 0.32, y - r * 0.4, r * 0.3, 0, Math.PI * 2);
+      ctx.arc(x - r * 0.3, y - r * 0.4, r * 0.3, 0, Math.PI * 2);
       ctx.fill();
+    };
+    const area = width * height;
+    for (let i = 0; i < Math.min(20000, (area / 22) * k.microCoverage); i++) {
+      drop((k.microMin + Math.random() * (k.microMax - k.microMin)) / 2, k.microOpacity * 0.6);
+    }
+    for (let i = 0; i < (area / 500) * k.largeCoverage; i++) {
+      drop((k.largeMin + Math.random() ** 3 * (k.largeMax - k.largeMin)) / 2, 1);
     }
     return layer;
   }

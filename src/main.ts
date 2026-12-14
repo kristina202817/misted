@@ -101,7 +101,8 @@ canvas.addEventListener('webglcontextrestored', () => {
 
 let last = performance.now();
 let frameMs = 16.7;
-let sinceChange = 0;
+/** How long frames have been slow without a break; a hiccup (camera starting) resets it. */
+let slowFor = 0;
 let adaptive = config.render.adaptive;
 let msBefore = 0;
 
@@ -116,15 +117,15 @@ function frame(now: number): void {
 
   // Trade a little sharpness for smoothness on slower phones.
   if (dt < 0.1) frameMs += (dt * 1000 - frameMs) * 0.1;
-  sinceChange += dt;
-  if (adaptive && sinceChange > 2.5 && frameMs > 21) {
+  slowFor = frameMs > 21 ? slowFor + Math.min(dt, 0.1) : 0;
+  if (adaptive && slowFor > 2.5) {
     const before = currentDpr();
     // If the last step didn't help, the display itself is capped (e.g. low-power mode): undo and stop.
     const useless = msBefore > 0 && frameMs > msBefore * 0.92;
     if (useless) adaptive = false;
     quality *= useless ? 1 / 0.82 : 0.82;
     msBefore = frameMs;
-    sinceChange = 0;
+    slowFor = 0;
     if (currentDpr() !== before) resize();
     else adaptive = false;
   }

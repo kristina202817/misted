@@ -20,6 +20,13 @@ vec3 mirrored(vec2 p) {
 }
 `;
 
+/** Blur levels: resolution relative to CSS pixels, and radius relative to config.fog.blur. */
+const LEVELS = [
+  { scale: 1 / 2, blur: 0.17 },
+  { scale: 1 / 4, blur: 0.45 },
+  { scale: 1 / 8, blur: 1 },
+];
+
 const DOWN_FRAG = `${FRAG_HEAD}
 in vec2 uv;
 out vec4 o;
@@ -51,8 +58,7 @@ void main() {
 export class Background {
   private down: Program;
   private blurPass: Program;
-  private a?: Target;
-  private b?: Target;
+  private levels: { a: Target; b: Target }[] = [];
   private videoTexture: WebGLTexture;
   private video: HTMLVideoElement | null = null;
   private lastFrame = -1;
@@ -77,7 +83,8 @@ export class Background {
     }
   }
 
-  get blurred(): WebGLTexture { return this.a!.texture; }
+  /** The reflection at one of three blur levels, from slight (0) to full fog (2). */
+  blurred(level: number): WebGLTexture { return this.levels[level].a.texture; }
 
   setVideo(video: HTMLVideoElement | null): void {
     this.video = video;
@@ -86,13 +93,16 @@ export class Background {
 
   resize(width: number, height: number): void {
     const { gl, half } = this;
-    const s = config.render.blurScale;
     this.width = width;
     this.height = height;
-    disposeTarget(gl, this.a);
-    disposeTarget(gl, this.b);
-    this.a = createTarget(gl, width * s, height * s, half);
-    this.b = createTarget(gl, width * s, height * s, half);
+    for (const { a, b } of this.levels) {
+      disposeTarget(gl, a);
+      disposeTarget(gl, b);
+    }
+    this.levels = LEVELS.map(({ scale: s }) => ({
+      a: createTarget(gl, width * s, height * s, half),
+      b: createTarget(gl, width * s, height * s, half),
+    }));
     this.dirty = true;
   }
 
@@ -131,23 +141,31 @@ export class Background {
   }
 
   private blur(): void {
-    const { gl, down, blurPass } = this;
-    const a = this.a!;
-    const b = this.b!;
+    const { gl, down, blurPass, width, height } = this;
+    const first = this.levels[0].a;
     gl.disable(gl.BLEND);
-    bindTarget(gl, a);
-    this.apply(down.use(), 0).f('uTexel', 1 / a.width, 1 / a.height);
+    bindTarget(gl, first);
+    this.apply(down.use(), 0).f('uTexel', 1 / first.width, 1 / first.height);
     drawFullscreen(gl);
 
     // Bigger screens show a bigger face, so the blur grows with them.
-    const sigma = config.fog.blur * Math.max(1, Math.min(this.width, this.height) / 400);
+    const full = config.fog.blur * Math.max(1, Math.min(width, height) / 400);
+    let source = first;
+    let done = 0;
     blurPass.use();
-    bindTarget(gl, b);
-    blurPass.tex('uTex', 0, a.texture).f('uStep', sigma / 6 / this.width, 0);
-    drawFullscreen(gl);
-    bindTarget(gl, a);
-    blurPass.tex('uTex', 0, b.texture).f('uStep', 0, sigma / 6 / this.height);
-    drawFullscreen(gl);
+    this.levels.forEach(({ a, b }, i) => {
+      // Each level blurs the previous one further; variances add up.
+      const goal = full * LEVELS[i].blur;
+      const sigma = Math.sqrt(goal * goal - done * done);
+      bindTarget(gl, b);
+      blurPass.tex('uTex', 0, source.texture).f('uStep', sigma / 6 / width, 0);
+      drawFullscreen(gl);
+      bindTarget(gl, a);
+      blurPass.tex('uTex', 0, b.texture).f('uStep', 0, sigma / 6 / height);
+      drawFullscreen(gl);
+      source = a;
+      done = goal;
+    });
   }
 }
 

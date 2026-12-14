@@ -17,7 +17,7 @@ npm run build
 | `src/camera.ts` | front camera stream |
 | `src/background.ts` | the reflection: camera texture, blurred copy, camera-off gradient |
 | `src/fog.ts` | condensation droplets, final compositing |
-| `src/mask.ts` | wipe mask and re-fogging |
+| `src/field.ts` | the glass itself: fog density, pushed water, re-fogging |
 | `src/drips.ts` | beads and running drops |
 | `src/input.ts` | pointers → smoothed segments, stored strokes |
 | `src/ui.ts` | wordmark, start screen, buttons |

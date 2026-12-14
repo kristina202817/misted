@@ -1,6 +1,8 @@
 /**
  * Every tweakable value lives here. Lengths are CSS pixels unless noted,
  * times are seconds, colours are hex. The page reloads when you save.
+ *
+ * Fog still too dense? Lower fog.milk first, then fog.blur, then droplets.microOpacity.
  */
 export const config = {
   render: {
@@ -9,8 +11,6 @@ export const config = {
     /** Lower the resolution automatically if frames get slow, but never below minDpr. */
     adaptive: true,
     minDpr: 1.25,
-    /** Size of the blurred camera image relative to CSS resolution. */
-    blurScale: 0.5,
   },
 
   camera: {
@@ -19,98 +19,102 @@ export const config = {
     /** Fade from blank glass to the camera. */
     fadeSeconds: 1.2,
     /** Soft gradient shown when there is no camera. */
-    offTop: '#9fb0bb',
-    offBottom: '#566873',
+    offTop: '#a3b1ba',
+    offBottom: '#5b6b75',
   },
 
+  /** How the reflection looks through full fog. Everything scales with local fog density. */
   fog: {
-    /** Share of the off-white veil over the blurred camera, 0–1. */
-    opacity: 0.62,
-    color: '#e8ecee',
-    /** Gaussian sigma of the camera behind the fog. */
-    blur: 20,
-    /** Camera colour and contrast left inside the fog, 0–1. */
-    saturation: 0.42,
-    contrast: 0.7,
-    /** Slow, large-scale variation in fog thickness, 0–1. */
-    unevenness: 0.16,
+    /** Blur radius (gaussian sigma) of the camera. */
+    blur: 26,
+    /** Share of cool white mixed in, 0–1. This is the "opacity" of the fog. */
+    milk: 0.22,
+    color: '#eef1f3',
+    /** Multipliers on the camera image: 1 = unchanged. */
+    brightness: 1.08,
+    contrast: 0.75,
+    saturation: 0.7,
   },
 
-  condensation: {
-    /** Pitch of the finest droplets. Smaller = denser and finer. */
-    microSize: 1.5,
-    /** Strength of their highlights / dark edges, 0–1. */
-    microHighlight: 0.3,
-    microShadow: 0.16,
-    /** Share of slightly coarser droplets mixed in, 0–1. */
-    coarse: 0.4,
-    /** How many large lens droplets there are, 0–1. */
-    largeDensity: 0.45,
-    /** Their smallest / largest diameter. */
-    largeMin: 2,
-    largeMax: 7,
-    /** How much the large droplets magnify the camera image. */
-    magnify: 1.6,
-    largeHighlight: 0.75,
+  /** Droplets are lenses: they show a displaced piece of the camera, never a flat colour. */
+  droplets: {
+    /** Micro-condensation: diameter range, how much of the glass it covers, how visible it is. */
+    microMin: 1,
+    microMax: 3,
+    microCoverage: 0.6,
+    microOpacity: 0.5,
+    /** Larger drops: diameter range and how many there are. */
+    largeMin: 3,
+    largeMax: 10,
+    largeCoverage: 0.55,
+    /** How far a droplet bends the view. Higher = more inverted, more contrast. */
+    refraction: 34,
+    /** Specular glint from the top-left, and the thin dark rim opposite it, 0–1. */
+    highlight: 0.5,
+    rimShade: 0.3,
   },
 
   brush: {
     /** Visible stroke width. */
     sizeTouch: 28,
     sizeMouse: 30,
-    /** Raggedness of the edge, 0–1. */
-    irregularity: 0.09,
+    /** Width of the soft transition from clean to fogged. */
+    feather: 8,
+    /** Wobble of the edge in px. */
+    irregularity: 1.6,
     /** Slow strokes get up to this much wider, fast ones thinner. */
     speedResponse: 0.15,
   },
 
   glass: {
-    /** Tint over the clear mirror; white = none. */
-    tint: '#f0f5f7',
-    /** Extra brightness of the condensation pushed to the stroke's rim, 0–1. */
-    rimLight: 0.5,
-    /** Small beads left along each 100 px of stroke. */
-    beadsPer100px: 20,
-    /** Smallest / largest bead radius. */
-    beadMin: 0.6,
-    beadMax: 2,
-    maxBeads: 900,
+    /** Brightness of the clean mirror; 1 = untouched camera. */
+    clean: 0.95,
+  },
+
+  /** Water the finger pushes aside. */
+  water: {
+    /** Visibility of the thin wet edge along strokes, 0–1, and how long it lasts. */
+    edge: 0.75,
+    dryingSeconds: 22,
+    /** Beads gathered along each 100 px of stroke, and their radius range. */
+    beadsPer100px: 9,
+    beadMin: 0.8,
+    beadMax: 3.2,
+    /** Tiny drops the finger leaves behind on the clean glass, per 100 px. */
+    residuePer100px: 5,
+    maxBeads: 700,
   },
 
   refog: {
-    /** Time for a wiped line to mist over completely. */
+    /** Time for clean glass to fog over completely. */
     seconds: 40,
-    /** 0 = everything mists at the same rate, 1 = very patchy. */
-    unevenness: 0.2,
-    /** Duration of the "Wipe all" animation. */
-    wipeAllSeconds: 1.4,
-    /** How much the whole mirror whitens for a moment during it, 0–1. */
-    steamBurst: 0.5,
+    /** Gentle low-frequency variation in that speed, 0–1. */
+    unevenness: 0.22,
+    /** Duration of the "Wipe all" breath. */
+    wipeAllSeconds: 1.2,
   },
 
   drips: {
-    maxPerStroke: 3,
+    /** Water (in px² of wiped fog) that must collect in one spot before it runs. */
+    waterNeeded: 2000,
+    maxPerStroke: 4,
     maxActive: 12,
-    /** A finger resting this long leaves enough water for a drip. */
+    /** A finger resting this long lets go of the water it carries. */
     pauseSeconds: 0.35,
-    /** Strokes this much wider than the brush count as wide… */
-    wideFrom: 1.06,
-    /** …and drip about this often per 100 px. */
-    widePer100px: 0.45,
     /** Drop radius. */
     sizeMin: 2.2,
-    sizeMax: 3.6,
+    sizeMax: 3.8,
     /** Time a drop takes to gather before it runs. */
     gatherMin: 0.8,
-    gatherMax: 2.6,
+    gatherMax: 2.4,
     /** Top sliding speed, px/s. */
-    speed: 80,
+    speed: 75,
     /** Run length as a fraction of screen height. */
-    lengthMin: 0.06,
-    lengthMax: 0.3,
-    /** Trail width relative to the drop, and how long it stays clear (0–1). */
-    trailWidth: 0.85,
-    trailClarity: 0.8,
+    lengthMin: 0.07,
+    lengthMax: 0.32,
+    /** Trail width relative to the drop, and how clean it wipes the glass (0–1). */
+    trailWidth: 0.95,
+    trailClarity: 0.85,
   },
 
   ui: {
