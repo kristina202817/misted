@@ -21,9 +21,10 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: strin
   return el;
 }
 
-function button(className: string, text: string, onClick?: () => void): HTMLButtonElement {
+function button(className: string, text: string, label: string, onClick?: () => void): HTMLButtonElement {
   const el = element('button', className, text);
   el.type = 'button';
+  el.setAttribute('aria-label', label);
   if (onClick) el.addEventListener('click', onClick);
   return el;
 }
@@ -50,28 +51,28 @@ export class UI {
   private timers = new Map<HTMLElement, number>();
 
   constructor(root: HTMLElement, mode: Mode, private handlers: Handlers) {
-    const { ui } = config;
+    const { ui, labels } = config;
     const mark = element('h1', 'wordmark', 'Misted');
     this.note.setAttribute('role', 'status');
     this.message.setAttribute('role', 'status');
 
-    this.send = button('pill', ui.send, handlers.onSend);
+    this.send = button('pill', ui.send, labels.send, handlers.onSend);
     this.send.disabled = true;
-    this.bar.append(button('pill', ui.wipeAll, handlers.onWipeAll), this.send);
+    this.bar.append(button('pill', ui.wipeAll, labels.wipeAll, handlers.onWipeAll), this.send);
 
     this.breathe = this.breatheButton();
-    this.reader.append(element('p', 'hint', ui.breatheHint), this.breathe, button('pill', ui.reply, handlers.onReply));
+    this.reader.append(element('p', 'hint', ui.breatheHint), this.breathe, button('pill', ui.reply, labels.reply, handlers.onReply));
 
-    this.copy = button('pill', ui.copyLink, () => void this.copyLink(this.copy, ui.copyLink));
-    this.share = button('pill', ui.share, () => void this.shareLink());
+    this.copy = button('pill', ui.copyLink, labels.copyLink, () => void this.copyLink(this.copy, ui.copyLink, labels.copyLink));
+    this.share = button('pill', ui.share, labels.share, () => void this.shareLink());
     const row = element('div', 'sheet-row');
     row.append(this.copy, this.share);
     const title = element('p', 'sheet-title', ui.hidden);
     title.tabIndex = -1;
-    this.sheet.append(title, row, button('text-button', ui.writeAnother, handlers.onWriteAnother));
+    this.sheet.append(title, row, button('text-button', ui.writeAnother, labels.writeAnother, handlers.onWriteAnother));
     this.sheet.setAttribute('aria-label', ui.hidden);
 
-    root.append(mark, this.note, this.message, this.bar, this.reader, this.sheet, this.intro(mode));
+    root.append(mark, this.note, this.message, this.bar, this.reader, this.sheet, this.intro(mode), ...this.about());
     for (const el of [this.bar, this.reader, this.sheet]) show(el, false);
   }
 
@@ -124,14 +125,17 @@ export class UI {
   }
 
   private intro(mode: Mode): HTMLElement {
-    const { ui } = config;
+    const { ui, labels } = config;
     const intro = element('div', 'intro');
     const text = { write: ui.intro, read: ui.introNote, lost: ui.introLost }[mode];
-    const start = button('pill', mode === 'lost' ? ui.writeOwn : ui.start);
+    const start = mode === 'lost'
+      ? button('pill', ui.writeOwn, labels.writeOwn)
+      : button('pill', ui.start, labels.start);
     intro.append(element('p', 'intro-text', text), start);
     start.addEventListener('click', async () => {
       start.disabled = true;
       start.textContent = ui.starting;
+      start.setAttribute('aria-label', ui.starting);
       await this.handlers.onStart();
       intro.classList.add('is-gone');
       intro.inert = true;
@@ -140,8 +144,38 @@ export class UI {
     return intro;
   }
 
+  /** The "i" button and the sheet it opens. */
+  private about(): HTMLElement[] {
+    const { ui, labels } = config;
+    const sheet = element('dialog', 'sheet about');
+    sheet.setAttribute('aria-label', labels.about);
+    const credit = element('p', 'about-small', `${ui.madeBy} `);
+    const author = element('a', 'about-link', ui.author);
+    if (ui.portfolio) {
+      author.href = ui.portfolio;
+      author.target = '_blank';
+      author.rel = 'noopener';
+    }
+    credit.append(author);
+    sheet.append(
+      element('p', 'sheet-title', ui.about),
+      element('p', 'about-small', ui.privacy),
+      credit,
+      button('pill', ui.close, ui.close, () => sheet.close()),
+    );
+    // Only the dimmed area around the sheet reports the dialog itself as the target.
+    sheet.addEventListener('click', (e) => {
+      const box = sheet.getBoundingClientRect();
+      const inside = e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom;
+      if (e.target === sheet && !inside) sheet.close();
+    });
+    const open = button('info', 'i', labels.about, () => sheet.showModal());
+    open.setAttribute('aria-haspopup', 'dialog');
+    return [open, sheet];
+  }
+
   private breatheButton(): HTMLButtonElement {
-    const el = button('breathe', config.ui.breathe);
+    const el = button('breathe', config.ui.breathe, config.labels.breathe);
     const set = (holding: boolean) => {
       if (el.classList.contains('is-held') === holding) return;
       el.classList.toggle('is-held', holding);
@@ -167,9 +201,14 @@ export class UI {
     return el;
   }
 
-  private async copyLink(on: HTMLButtonElement, label: string): Promise<void> {
-    on.textContent = (await copyText(this.link)) ? config.ui.copied : config.ui.copyFailed;
-    this.later(on, 1800, () => { on.textContent = label; });
+  private async copyLink(on: HTMLButtonElement, text: string, label: string): Promise<void> {
+    const result = (await copyText(this.link)) ? config.ui.copied : config.ui.copyFailed;
+    on.textContent = result;
+    on.setAttribute('aria-label', result);
+    this.later(on, 1800, () => {
+      on.textContent = text;
+      on.setAttribute('aria-label', label);
+    });
   }
 
   private async shareLink(): Promise<void> {
@@ -181,7 +220,7 @@ export class UI {
         if (error instanceof DOMException && error.name === 'AbortError') return; // closed the menu
       }
     }
-    await this.copyLink(this.share, config.ui.share);
+    await this.copyLink(this.share, config.ui.share, config.labels.share);
   }
 
   private later(key: HTMLElement, ms: number, run: () => void): void {

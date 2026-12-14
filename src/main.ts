@@ -163,9 +163,11 @@ function placeNote(): void {
   const width = window.innerWidth;
   const height = window.innerHeight;
   // Matches the .reader layout in style.css: controls below, or beside it on low screens.
-  const side = height <= 500 ? 200 : 24;
-  const top = height <= 500 ? 24 : 72;
-  const bottom = height <= 500 ? 24 : 250;
+  const low = height <= 500;
+  const inset = (edge: string) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(`--safe-${edge}`)) || 0;
+  const side = low ? 184 + Math.max(16, inset('left'), inset('right')) : 24;
+  const top = (low ? 24 : 72) + inset('top');
+  const bottom = (low ? 24 : 250) + inset('bottom');
   const area = { x: side, y: top, width: Math.max(40, width - side * 2), height: Math.max(40, height - top - bottom) };
   noteSegments = layoutNote(note, area, Math.min(width, height));
   renderer.setNote(noteSegments);
@@ -209,6 +211,13 @@ function resize(): void {
 let laidOut = { width: 0, height: 0 };
 window.addEventListener('resize', resize);
 resize();
+
+// The mirror is the whole page: pulling down must never reload it and lose the note.
+// Only panels that really scroll may be dragged.
+document.addEventListener('touchmove', (e) => {
+  if (e.target instanceof Element && e.target.closest('.tune-body, .about')) return;
+  if (e.cancelable) e.preventDefault();
+}, { passive: false });
 
 // Phones may drop the GPU context in the background; come back with a freshly fogged mirror.
 let contextLost = false;

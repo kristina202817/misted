@@ -100,7 +100,7 @@ export function decodeNote(text: string): Note | null {
 }
 
 export function noteLink(encoded: string): string {
-  return location.origin + location.pathname + KEY + encoded;
+  return (__SITE__ ? `${__SITE__}/` : location.origin + location.pathname) + KEY + encoded;
 }
 
 /** What the current URL holds: no note at all, a readable one, or a broken one. */

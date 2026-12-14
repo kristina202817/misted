@@ -183,7 +183,38 @@ export const config = {
     reply: 'Reply with a note',
     introLost: 'This note has evaporated.',
     writeOwn: 'Write your own',
+    about: 'Write a note on a fogged mirror. It stays hidden until someone breathes on the glass.',
+    privacy: 'Camera and microphone stay on your device. Nothing is recorded.',
+    madeBy: 'Made by',
+    author: 'Kristina',
+    /** TODO: your portfolio, e.g. 'https://…'. While it's empty the name isn't clickable. */
+    portfolio: '',
+    close: 'Close',
+  },
+
+  /** What screen readers say. Each starts with the visible text, so voice control works too. */
+  labels: {
+    start: 'Turn on mirror. Uses the camera and microphone.',
+    wipeAll: 'Wipe all writing away',
+    send: 'Send this note as a link',
+    copyLink: 'Copy link to your note',
+    share: 'Share your note',
+    writeAnother: 'Write another note',
+    breathe: 'Hold to breathe on the mirror',
+    reply: 'Reply with a note of your own',
+    writeOwn: 'Write your own note. Uses the camera and microphone.',
+    about: 'About Misted',
   },
 };
+
+/** For people who asked their device for less motion: nothing runs down the glass, fades are brief. */
+if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  config.camera.fadeSeconds = 0.3;
+  config.refog.wipeAllSeconds = 0.5;
+  config.drips.maxPerStroke = 0;
+  config.note.drips = 0;
+  config.note.hideSeconds = 0.6;
+  config.note.evaporateSeconds = 2;
+}
 
 export type Config = typeof config;
