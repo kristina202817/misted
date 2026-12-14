@@ -56,6 +56,8 @@ the camera over https, so the server makes its own certificate: accept the brows
 Add `?debug=1` to the address for a tuning panel with a live breath meter and every value from
 `src/config.ts`. `?renderer=2d` forces the Canvas 2D version.
 
+Every push to `main` goes live on Vercel by itself.
+
 ## Where things are
 
 | File | Role |
