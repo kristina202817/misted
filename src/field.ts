@@ -1,3 +1,4 @@
+import { BLOOM, applyBloom } from './bloom';
 import { config } from './config';
 import {
   FRAG_HEAD, FULLSCREEN_VERT, NOISE, Program, bindTarget, createInstances, createTarget, disposeTarget,
@@ -69,7 +70,9 @@ uniform sampler2D uField, uBrush;
 uniform vec2 uCss;
 uniform float uAge, uUneven, uDry, uSeconds, uHold;
 uniform vec3 uBreath;       // progress before, progress after, seconds since it began
+uniform vec2 uBloom;        // breath from the microphone: level before, level after
 ${NOISE}
+${BLOOM}
 float clearness(float age) { return cos(clamp((age - uHold) / (1.0 - uHold), 0.0, 1.0) * 1.5708); }
 float breath(float t, float delay) { return 1.0 - smoothstep(0.0, 1.0, t * 1.6 - 0.6 * delay); }
 void main() {
@@ -89,9 +92,14 @@ void main() {
     clear *= breath(uBreath.y, delay) / max(breath(uBreath.x, delay), 1e-3);
   }
 
+  float left = 1.0;
+  if (uBloom.y > uBloom.x) left = (1.0 - bloom(p, uCss, uBloom.y)) / max(1.0 - bloom(p, uCss, uBloom.x), 1e-3);
+  clear *= left;
+
   // Only fog that was really there turns into water at the rim.
   float water = max(f.g * uDry, brush.g * (1.0 - clear)) * (1.0 - brush.r);
   if (uBreath.y > 0.0) water *= 0.94;
+  water *= left;
   if (brush.r > clear) { clear = brush.r; age = 0.0; }
   o = vec4(1.0 - clear, water, age, 1.0);
 }`;
@@ -104,12 +112,10 @@ uniform sampler2D uField;
 uniform vec2 uCss;
 uniform float uVapour;
 ${NOISE}
+${BLOOM}
 void main() {
   vec4 f = texture(uField, uv);
-  vec2 p = uv * uCss;
-  float n = vnoise(p / 120.0) * 0.65 + vnoise(p / 48.0 + 40.0) * 0.35;
-  float delay = clamp(length(uv - 0.5) * 1.3 + (n - 0.5) * 0.5, 0.0, 1.0);
-  float v = smoothstep(0.0, 1.0, uVapour * 1.6 - 0.6 * delay);
+  float v = bloom(uv * uCss, uCss, uVapour);
   o = vec4(f.rg * v, f.b, 1.0);
 }`;
 
@@ -134,7 +140,11 @@ export class Field {
   private breathSeconds = 1;
   /** Reading someone's note: fog doesn't grow back by itself, setVapour() decides. */
   private reading = false;
-  vapour = 0;
+  private vapour = 0;
+  private everywhere = false;
+  /** Breath not yet applied to the sender's glass. */
+  private bloomFrom = 0;
+  private bloomTo = 0;
 
   constructor(private gl: GL, private half: boolean) {
     this.stamp = new Program(gl, STAMP_VERT, STAMP_FRAG);
@@ -190,6 +200,17 @@ export class Field {
     this.aliveFor = 0;
   }
 
+  setVapour(level: number, everywhere: boolean): void {
+    this.vapour = level;
+    this.everywhere = everywhere;
+  }
+
+  bloom(from: number, to: number): void {
+    if (this.aliveFor <= 0 && !this.pending.length) return; // nothing is wiped
+    if (this.bloomTo <= this.bloomFrom) this.bloomFrom = from;
+    this.bloomTo = to;
+  }
+
   add(segment: Segment): void {
     this.pending.push(segment);
   }
@@ -208,13 +229,15 @@ export class Field {
     gl.disable(gl.BLEND);
     bindTarget(gl, this.veiled!);
     this.veil.use().tex('uField', 0, this.a!.texture).f('uCss', this.width, this.height).f('uVapour', this.vapour);
+    applyBloom(this.veil, this.everywhere);
     drawFullscreen(gl);
   }
 
   private advance(dt: number): void {
     this.elapsed += dt;
     const breathing = this.sinceBreath < this.breathSeconds;
-    if (!this.pending.length && !breathing && (this.aliveFor <= 0 || this.elapsed < TICK)) {
+    const blooming = this.bloomTo > this.bloomFrom;
+    if (!this.pending.length && !breathing && !blooming && (this.aliveFor <= 0 || this.elapsed < TICK)) {
       if (this.aliveFor <= 0) this.elapsed = 0;
       return;
     }
@@ -234,7 +257,7 @@ export class Field {
 
     gl.disable(gl.BLEND);
     bindTarget(gl, this.b!);
-    step.use()
+    applyBloom(step.use())
       .tex('uField', 0, this.a!.texture)
       .tex('uBrush', 1, this.brush!.texture)
       .f('uCss', this.width, this.height)
@@ -242,11 +265,13 @@ export class Field {
       .f('uSeconds', refog.seconds)
       .f('uHold', Math.min(0.9, refog.holdSeconds / refog.seconds))
       .f('uUneven', refog.unevenness)
+      .f('uBloom', this.bloomFrom, this.bloomTo)
       .f('uDry', Math.exp((-3 * seconds) / water.dryingSeconds))
       .f('uBreath', breathing ? before : 0, breathing ? after : 0,
         // Nobody writes on a mirror they're reading, so there the breath covers everything.
         breathing && !this.reading ? this.sinceBreath : 0);
     drawFullscreen(gl);
+    this.bloomFrom = this.bloomTo = 0;
     [this.a, this.b] = [this.b, this.a];
     this.aliveFor -= seconds / refog.seconds;
   }

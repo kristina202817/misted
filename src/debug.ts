@@ -1,6 +1,7 @@
 import './debug.css';
 import { copyText } from './clipboard';
 import { config } from './config';
+import type { MicReading } from './mic';
 
 /** Tuning panel for ?debug=1: a live control for every visual value in config.ts. */
 
@@ -59,6 +60,17 @@ const RANGES: Record<string, [number, number, number]> = {
   'drips.lengthMax': [0, 1, 0.01],
   'drips.trailWidth': [0.2, 2, 0.05],
   'drips.trailClarity': [0, 1, 0.01],
+  'breath.threshold': [2, 40, 0.5],
+  'breath.sensitivity': [0.2, 4, 0.1],
+  'breath.flatness': [0, 0.9, 0.01],
+  'breath.lowShare': [0, 1, 0.01],
+  'breath.pitch': [0, 1, 0.01],
+  'breath.sustainSeconds': [0, 1, 0.01],
+  'breath.calibrateSeconds': [0.2, 5, 0.1],
+  'breath.bloomSpeed': [0.2, 4, 0.1],
+  'breath.bloomSize': [0.2, 2, 0.05],
+  'breath.bloomSoftness': [0.1, 2, 0.05],
+  'breath.originY': [0, 1, 0.01],
   'note.maxChars': [500, 12000, 100],
   'note.simplify': [0.0005, 0.01, 0.0005],
   'note.hideSeconds': [0.3, 5, 0.1],
@@ -69,7 +81,7 @@ const RANGES: Record<string, [number, number, number]> = {
 };
 
 /** The groups worth reaching first. The rest follow in config order. */
-const FIRST = ['fog', 'droplets', 'brush', 'water', 'refog', 'drips'];
+const FIRST = ['breath', 'fog', 'droplets', 'brush', 'water', 'refog', 'drips'];
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') {
   const el = document.createElement(tag);
@@ -80,7 +92,48 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', 
 
 const words = (key: string) => key.replace(/([a-z])([A-Z0-9])/g, '$1 $2').toLowerCase();
 
-export function openDebugPanel(onChange: (path: string) => void): void {
+/** Bars for what the microphone hears right now; the marks are the limits set below them. */
+function breathMeter(reading: MicReading): HTMLElement {
+  const { breath } = config;
+  const root = element('div', 'meter');
+  const state = element('p', 'meter-state');
+  root.append(state);
+  const rows = ([
+    ['breath', () => reading.intensity, () => null, () => reading.intensity.toFixed(2)],
+    ['loudness', () => reading.loudness / 40, () => breath.threshold / 40, () => `${reading.loudness.toFixed(0)} dB`],
+    ['flatness', () => reading.flatness, () => breath.flatness, () => reading.flatness.toFixed(2)],
+    ['low share', () => reading.lowShare, () => breath.lowShare, () => reading.lowShare.toFixed(2)],
+    ['pitch', () => reading.pitch, () => breath.pitch, () => reading.pitch.toFixed(2)],
+  ] as [string, () => number, () => number | null, () => string][]).map(([name, value, limit, text]) => {
+    const row = element('div', 'meter-row');
+    const bar = element('div', 'meter-bar');
+    const fill = element('i');
+    const mark = element('b');
+    const output = element('span');
+    bar.append(fill, mark);
+    row.append(element('span', '', name), bar, output);
+    root.append(row);
+    return () => {
+      const at = limit();
+      fill.style.transform = `scaleX(${Math.min(1, Math.max(0, value()))})`;
+      mark.hidden = at === null;
+      mark.style.left = `${(at ?? 0) * 100}%`;
+      // Green = speaks for breath. Pitch is the one that speaks against it.
+      row.classList.toggle('is-over', at === null ? value() > 0 : (value() >= at) !== (name === 'pitch'));
+      output.textContent = text();
+    };
+  });
+  const tick = () => {
+    requestAnimationFrame(tick);
+    if (!root.offsetParent) return; // panel or section closed
+    state.textContent = { off: 'Mic is off', calibrating: 'Learning the room…', listening: 'Listening' }[reading.state];
+    for (const row of rows) row();
+  };
+  tick();
+  return root;
+}
+
+export function openDebugPanel(onChange: (path: string) => void, reading: MicReading): void {
   // Interface texts are copy, not tuning, so they get no control (they are still in the JSON).
   const { ui: _texts, ...tunable } = config;
   const groups = tunable as unknown as Record<string, Group>;
@@ -132,8 +185,10 @@ export function openDebugPanel(onChange: (path: string) => void): void {
   const names = [...FIRST, ...Object.keys(groups).filter((g) => !FIRST.includes(g))];
   for (const name of names) {
     const section = element('details');
-    section.open = name === 'fog';
-    section.append(element('summary', '', name), ...Object.keys(groups[name]).map((key) => control(name, key)));
+    section.open = name === 'breath';
+    section.append(element('summary', '', name));
+    if (name === 'breath') section.append(breathMeter(reading));
+    section.append(...Object.keys(groups[name]).map((key) => control(name, key)));
     body.append(section);
   }
 

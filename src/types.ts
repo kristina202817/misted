@@ -54,8 +54,13 @@ export interface Renderer {
    * null goes back to a normal, fully fogged mirror.
    */
   setNote(segments: Segment[] | null): void;
-  /** Breath on the recipient's mirror, 0 = clean glass, 1 = fully steamed. */
-  setVapour(level: number): void;
+  /**
+   * Breath on the recipient's mirror, 0 = clean glass, 1 = fully steamed.
+   * everywhere: steam the whole glass even if blooms are configured to stay small.
+   */
+  setVapour(level: number, everywhere: boolean): void;
+  /** Breath on the sender's mirror grew from one level to the next, fogging what it reached. */
+  bloom(from: number, to: number): void;
   /** Config changed while running (tuning panel): rebuild whatever was baked from it. */
   refresh(): void;
   render(frame: Frame): void;

@@ -22,28 +22,50 @@ export class Camera {
     void track?.applyConstraints({ facingMode: 'user', width, height }).catch(() => {});
   }
 
-  /** Must be called from a tap. Resolves to false if there is no camera or access is denied. */
-  async start(): Promise<boolean> {
-    // mediaDevices doesn't exist at all on plain-http pages.
-    if (!navigator.mediaDevices?.getUserMedia) return false;
+  /**
+   * Must be called from a tap. Asks for camera and microphone in one go; either may be
+   * missing or denied. The microphone track is handed over, see mic.ts.
+   */
+  async start(): Promise<{ camera: boolean; mic: MediaStreamTrack | null }> {
+    const stream = await this.request();
+    const mic = stream?.getAudioTracks()[0] ?? null;
+    const picture = stream?.getVideoTracks()[0];
+    if (!picture) return { camera: false, mic };
     try {
-      const { width, height } = config.camera;
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width, height },
-        audio: false,
-      });
-      stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+      picture.addEventListener('ended', () => {
         this.video.srcObject = null;
         this.onLost();
       });
-      this.video.srcObject = stream;
+      this.video.srcObject = new MediaStream([picture]);
       // Safari only decodes video that is part of the page.
       document.body.append(this.video);
       await this.video.play();
-      return true;
+      return { camera: true, mic };
     } catch (error) {
       console.info('Camera unavailable:', error instanceof Error ? error.name : error);
-      return false;
+      return { camera: false, mic };
     }
+  }
+
+  private async request(): Promise<MediaStream | null> {
+    // mediaDevices doesn't exist at all on plain-http pages.
+    if (!navigator.mediaDevices?.getUserMedia) return null;
+    const { width, height } = config.camera;
+    const video = { facingMode: 'user', width, height };
+    // Phone calls want breath filtered out. Here it's the point.
+    const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+    let denied = false;
+    // One refusal or missing device fails the whole request, so then ask for less.
+    for (const wanted of [{ video, audio }, { video, audio: false }, { video: false, audio }]) {
+      if (denied && !wanted.video) break; // they said no twice; don't ask a third time
+      try {
+        return await navigator.mediaDevices.getUserMedia(wanted);
+      } catch (error) {
+        const name = error instanceof Error ? error.name : '';
+        denied = name === 'NotAllowedError';
+        console.info('Not available:', Object.keys(wanted).filter((k) => wanted[k as 'audio']).join(' + '), name);
+      }
+    }
+    return null;
   }
 }

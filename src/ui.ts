@@ -43,6 +43,9 @@ export class UI {
   private send: HTMLButtonElement;
   private copy: HTMLButtonElement;
   private share: HTMLButtonElement;
+  private breathe: HTMLButtonElement;
+  private off = { camera: '', mic: '' };
+  private air = 0;
   private link = '';
   private timers = new Map<HTMLElement, number>();
 
@@ -56,7 +59,8 @@ export class UI {
     this.send.disabled = true;
     this.bar.append(button('pill', ui.wipeAll, handlers.onWipeAll), this.send);
 
-    this.reader.append(element('p', 'hint', ui.breatheHint), this.breatheButton(), button('pill', ui.reply, handlers.onReply));
+    this.breathe = this.breatheButton();
+    this.reader.append(element('p', 'hint', ui.breatheHint), this.breathe, button('pill', ui.reply, handlers.onReply));
 
     this.copy = button('pill', ui.copyLink, () => void this.copyLink(this.copy, ui.copyLink));
     this.share = button('pill', ui.share, () => void this.shareLink());
@@ -96,7 +100,28 @@ export class UI {
   /** The hint is only useful while the glass is clear. */
   showHint(on: boolean): void { this.reader.classList.toggle('is-steamed', !on); }
 
-  showCameraOff(): void { this.note.textContent = config.ui.cameraOff; }
+  /** The button swells with the breath the microphone hears. */
+  pulse(air: number): void {
+    const next = Math.round(air * 50) / 50;
+    if (next === this.air) return;
+    this.air = next;
+    this.breathe.style.setProperty('--air', String(next));
+  }
+
+  showCameraOff(): void {
+    this.off.camera = config.ui.cameraOff;
+    this.showOff();
+  }
+
+  /** reading: there's a button to hold instead. */
+  showMicOff(reading: boolean): void {
+    this.off.mic = reading ? config.ui.micOffReading : config.ui.micOff;
+    this.showOff();
+  }
+
+  private showOff(): void {
+    this.note.textContent = [this.off.camera, this.off.mic].filter(Boolean).join('\n');
+  }
 
   private intro(mode: Mode): HTMLElement {
     const { ui } = config;

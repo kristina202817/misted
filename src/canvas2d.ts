@@ -1,4 +1,5 @@
 import { coverFit } from './background';
+import { bloomAt } from './bloom';
 import { config } from './config';
 import { hexToRgb } from './gl';
 import { DROP_STRIDE, recenter, type Frame, type Renderer, type Segment } from './types';
@@ -83,6 +84,14 @@ export class Canvas2DRenderer implements Renderer {
 
   setVapour(level: number): void { this.vapour = level; }
 
+  bloom(_from: number, to: number): void {
+    const { width, height } = this;
+    this.breathSeconds = 0.6;
+    for (const s of this.segments) {
+      if (!s.dismissed && bloomAt(s.bx, s.by, width, height, to) > 0.5) s.dismissed = true;
+    }
+  }
+
   refogAll(seconds: number): void {
     this.breathSeconds = seconds;
     for (const s of this.segments) s.dismissed = true;
@@ -121,11 +130,27 @@ export class Canvas2DRenderer implements Renderer {
 
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.drawImage(this.room.canvas, 0, 0);
-    const v = this.reading ? this.vapour : 1;
-    ctx.globalAlpha = v * v * (3 - 2 * v);
+    if (this.reading) this.shapeBreath();
     ctx.drawImage(this.steam.canvas, 0, 0, width, height);
-    ctx.globalAlpha = 1;
     this.drawDrops(drops, dropCount);
+  }
+
+  /** Keeps only the steam the recipient has breathed onto the glass. */
+  private shapeBreath(): void {
+    const { width, height, vapour, steam: { ctx } } = this;
+    const x = width / 2;
+    const y = height * config.breath.originY;
+    const far = Math.hypot(x, Math.max(y, height - y));
+    const g = ctx.createRadialGradient(x, y, 0, x, y, far);
+    const up = y > height / 2 ? -1 : 1;
+    for (let i = 0; i <= 10; i++) {
+      // Along a line long enough to reach the farthest distance, even off screen.
+      g.addColorStop(i / 10, `rgba(0,0,0,${vapour >= 1 ? 1 : bloomAt(x, y + (up * far * i) / 10, width, height, vapour, false)})`);
+    }
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, width, height);
+    ctx.globalCompositeOperation = 'source-over';
   }
 
   private drawRoom(): void {

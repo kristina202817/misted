@@ -1,5 +1,5 @@
 import { config } from './config';
-import { recenter, type Segment, type Stroke } from './types';
+import { recenter, type Segment, type Stroke, type StrokePoint } from './types';
 
 interface Handlers {
   onSegment(pointerId: number, segment: Segment): void;
@@ -31,6 +31,8 @@ export class Input {
   /** False while the mirror is only for looking. */
   enabled = true;
   private active = new Map<number, Active>();
+  /** How clear breathed-on points still are, 0–1. Points without an entry are untouched. */
+  private clearness = new WeakMap<StrokePoint, number>();
   private startedAt = 0;
   private width = window.innerWidth;
   private height = window.innerHeight;
@@ -62,6 +64,40 @@ export class Input {
     this.active.clear();
     this.width = width;
     this.height = height;
+  }
+
+  get drawing(): boolean { return this.active.size > 0; }
+
+  /**
+   * Breath reached the writing. left(x, y) is the share of clear glass that remains there.
+   * What can no longer be seen leaves the note, so a line may fall apart into pieces.
+   */
+  fade(left: (x: number, y: number) => number): void {
+    const covered = (p: StrokePoint) => {
+      const clear = (this.clearness.get(p) ?? 1) * left(p.x * this.width, p.y * this.height);
+      this.clearness.set(p, clear);
+      return clear < 0.2;
+    };
+    const busy = new Set([...this.active.values()].map((a) => a.stroke));
+    const kept: Stroke[] = [];
+    let changed = false;
+    for (const stroke of this.strokes) {
+      const gone = busy.has(stroke) ? [] : stroke.points.map(covered);
+      if (!gone.includes(true)) {
+        kept.push(stroke);
+        continue;
+      }
+      changed = true;
+      let piece: Stroke | null = null;
+      stroke.points.forEach((p, i) => {
+        if (gone[i]) { piece = null; return; }
+        if (!piece) kept.push((piece = { size: stroke.size, points: [] }));
+        piece.points.push(p);
+      });
+    }
+    if (!changed) return;
+    this.strokes.splice(0, this.strokes.length, ...kept);
+    this.handlers.onChange();
   }
 
   /** Forgets the note, including strokes still being drawn. */

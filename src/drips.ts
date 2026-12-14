@@ -123,6 +123,22 @@ export class Drips {
     }
   }
 
+  /** Fog has come back where covered() says so: loose water there fades into it. */
+  fogOver(covered: (x: number, y: number) => boolean): void {
+    this.fadeSeconds = 1;
+    this.drips = this.drips.filter((d) => {
+      if (!covered(d.x, d.y)) return true;
+      if (d.gather > 0) this.beads.push(this.toBead(d));
+      return false;
+    });
+    this.pools = this.pools.filter((p) => !covered(p.x, p.y));
+    for (const b of this.beads) if (b.fading < 0 && covered(b.x, b.y)) b.fading = 0;
+    const since = this.now - config.refog.seconds;
+    for (let i = 0; i < this.wipedAt.length; i++) {
+      if (this.wipedAt[i] > since && covered((i % this.cols) * CELL, Math.floor(i / this.cols) * CELL)) this.wipedAt[i] = -1e6;
+    }
+  }
+
   /** Everything loose fades within this time. */
   dismissAll(seconds: number): void {
     this.fadeSeconds = seconds;

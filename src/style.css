@@ -76,6 +76,8 @@ body {
   right: calc(24px + env(safe-area-inset-right));
   font-size: 15px;
   line-height: 26px;
+  text-align: right;
+  white-space: pre-line;
 }
 
 .intro {
@@ -161,7 +163,7 @@ body {
   opacity: 0;
 }
 
-.breathe {
+.reader .breathe {
   width: 108px;
   height: 108px;
   padding: 0 14px;
@@ -169,9 +171,14 @@ body {
   font-size: 18px;
   line-height: 1.15;
   touch-action: none;
+  /* --air is the breath the microphone hears, 0–1. */
+  transform: scale(calc(1 + var(--air, 0) * 0.1));
+  box-shadow:
+    0 1px 6px rgb(40 54 62 / 0.14),
+    0 0 0 calc(var(--air, 0) * 14px) rgb(255 255 255 / 0.38);
 }
 
-.breathe.is-held {
+.reader .breathe.is-held {
   background-color: rgb(255 255 255 / 0.9);
   transform: scale(0.94);
 }

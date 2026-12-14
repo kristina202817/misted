@@ -91,7 +91,9 @@ export class WebGLRenderer implements Renderer {
 
   setNote(segments: Segment[] | null): void { this.field.setNote(segments); }
 
-  setVapour(level: number): void { this.field.vapour = level; }
+  setVapour(level: number, everywhere: boolean): void { this.field.setVapour(level, everywhere); }
+
+  bloom(from: number, to: number): void { this.field.bloom(from, to); }
 
   refogAll(seconds: number): void {
     this.field.refogAll(seconds);

@@ -1,10 +1,12 @@
 import './style.css';
-import { Breath } from './breath';
+import { bloomAt } from './bloom';
+import { Breath, Puffs } from './breath';
 import { Camera } from './camera';
 import { Canvas2DRenderer } from './canvas2d';
 import { config } from './config';
 import { Drips } from './drips';
 import { Input } from './input';
+import { Mic } from './mic';
 import { clearHash, encodeNote, layoutNote, noteLink, readHash } from './note';
 import type { Renderer, Segment } from './types';
 import { UI, type Mode } from './ui';
@@ -49,10 +51,14 @@ const camera = new Camera(() => {
   renderer.setVideo(null);
   ui.showCameraOff();
 });
+const mic = new Mic(() => ui.showMicOff(!!note));
 const ui = new UI(document.querySelector('#ui')!, { none: 'write', note: 'read', broken: 'lost' }[opened.kind] as Mode, {
   onStart: async () => {
     if (opened.kind === 'broken') clearHash();
-    if (await camera.start()) {
+    mic.unlock();
+    const got = await camera.start();
+    if (!mic.listen(got.mic)) ui.showMicOff(!!note);
+    if (got.camera) {
       reflection = camera.video;
       renderer.setVideo(reflection);
     } else {
@@ -69,7 +75,6 @@ const ui = new UI(document.querySelector('#ui')!, { none: 'write', note: 'read',
     if (!note) return; // already replying
     if (holding) breath.hold();
     else breath.release();
-    if (holding) ui.showHint(false);
   },
   onReply: reply,
 });
@@ -88,9 +93,36 @@ const breath = new Breath({
   onLifting: () => drips.dismissAll(config.note.evaporateSeconds * 0.5),
   onClear: () => {
     placeNote(); // also dries up the trails of old drips
-    ui.showHint(true);
   },
 });
+/** The sender's own breath, which fogs over what it reaches. */
+const puffs = new Puffs();
+/** Breath that reached the glass since the strokes were last checked. */
+let puffed: { from: number; to: number } | null = null;
+let sinceErase = 0;
+/** Rubbing and tapping the phone sounds a lot like breath, so wait until the finger is gone. */
+let sinceDrawing = Infinity;
+
+function breatheOnWriting(dt: number): void {
+  sinceDrawing = input.drawing ? 0 : sinceDrawing + dt;
+  const listening = input.enabled && sinceDrawing > 0.5;
+  const grown = puffs.update(dt, listening ? mic.reading.intensity : 0);
+  if (grown) {
+    renderer.bloom(grown.from, grown.to);
+    puffed = { from: puffed?.from ?? grown.from, to: grown.to };
+  }
+  sinceErase += dt;
+  if (!puffed || (grown && sinceErase < 0.1)) return;
+  // Writing that disappeared into the fog is no longer part of the note.
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  const { from, to } = puffed;
+  const fog = (x: number, y: number, level: number) => bloomAt(x, y, width, height, level);
+  input.fade((x, y) => (1 - fog(x, y, to)) / Math.max(1 - fog(x, y, from), 1e-3));
+  drips.fogOver((x, y) => fog(x, y, to) > 0.6);
+  sinceErase = 0;
+  puffed = null;
+}
 /** Seconds left of the change from reading to writing. */
 let turning = 0;
 
@@ -122,6 +154,7 @@ function reply(): void {
   breath.hold();
   steamUp(turning * 0.8);
   ui.showWriting();
+  if (mic.reading.state === 'off') ui.showMicOff(false);
 }
 
 /** Lays the note out for this screen, clear of the wordmark and the controls. */
@@ -206,13 +239,18 @@ function frame(now: number): void {
   last = now;
   if (contextLost) return;
 
+  mic.update(dt);
   if (note || turning > 0) {
-    breath.update(dt);
-    renderer.setVapour(breath.level);
+    breath.update(dt, note ? mic.reading.intensity : 0);
+    renderer.setVapour(breath.level, !note);
+    ui.showHint(!breath.level);
+    ui.pulse(mic.reading.intensity);
     if (!note && (turning -= dt) <= 0) {
       renderer.setNote(null);
       input.enabled = true;
     }
+  } else {
+    breatheOnWriting(dt);
   }
   drips.update(dt);
   renderer.render({ dt, ...drips.pack() });
@@ -251,7 +289,7 @@ if (new URLSearchParams(location.search).get('debug') === '1') {
       resize();
       renderer.refresh();
     });
-  }));
+  }, mic.reading));
 }
 
 if (import.meta.env.DEV) {
@@ -260,6 +298,7 @@ if (import.meta.env.DEV) {
     misted: {
       config,
       strokes: input.strokes,
+      mic: mic.reading,
       stats: () => ({ renderer: renderer.kind, fps: Math.round(1000 / frameMs), dpr: currentDpr() }),
     },
   });

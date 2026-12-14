@@ -134,11 +134,39 @@ export const config = {
     drips: 3,
   },
 
+  /** Breathing on the mirror, heard by the microphone. ?debug=1 shows a live meter. */
+  breath: {
+    /** How much louder than the room a breath must be, in dB. Lower = reacts to softer breath. */
+    threshold: 10,
+    /** Multiplies the strength of every breath. */
+    sensitivity: 1,
+    /** How noise-like a sound must be, 0–1. Higher = better at ignoring voices and music. */
+    flatness: 0.45,
+    /** How much of it must be below 1.5 kHz, 0–1. Higher = ignores hisses and "s" sounds. */
+    lowShare: 0.5,
+    /** A sound with a clearer pitch than this counts as a voice, 0–1. Lower = stricter. */
+    pitch: 0.72,
+    /** Shorter sounds don't count. */
+    sustainSeconds: 0.15,
+    /** Time spent learning the room's noise after the mic turns on. */
+    calibrateSeconds: 1,
+    /** How fast a full breath spreads; 1 = as fast as holding the button. */
+    bloomSpeed: 0.9,
+    /** How far it can spread; 1 = just reaches the farthest corner. */
+    bloomSize: 1.1,
+    /** Width of the soft front, as a share of that distance. */
+    bloomSoftness: 0.6,
+    /** Where breath lands, as a fraction of the height from the top. */
+    originY: 0.7,
+  },
+
   ui: {
     intro: 'A fogged mirror. Wipe it to see yourself.',
     start: 'Turn on mirror',
     starting: 'Turning on…',
     cameraOff: 'Camera off',
+    micOff: 'Mic off',
+    micOffReading: 'Mic off — hold the button instead',
     wipeAll: 'Wipe all',
     send: 'Send',
     tooLong: 'Keep it short — the mirror is small',
