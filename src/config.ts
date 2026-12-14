@@ -27,14 +27,14 @@ export const config = {
   /** How the reflection looks through full fog. Everything scales with local fog density. */
   fog: {
     /** Blur radius (gaussian sigma) of the camera. */
-    blur: 26,
+    blur: 9,
     /** Share of cool white mixed in, 0–1. This is the "opacity" of the fog. */
-    milk: 0.25,
+    milk: 0.21,
     color: '#eef1f3',
     /** 1 = unchanged. Lower contrast lifts the darks towards the fog colour; it never dims the lights. */
-    brightness: 1.1,
-    contrast: 0.85,
-    saturation: 0.8,
+    brightness: 1.34,
+    contrast: 0.87,
+    saturation: 0.81,
   },
 
   /** Droplets are clear water: they show a displaced, brightened piece of the camera. */
@@ -72,15 +72,15 @@ export const config = {
   /** Water the finger pushes aside. */
   water: {
     /** Brightness of the thin wet edge along strokes, 0–1, and how long it lasts. */
-    edge: 0.6,
-    dryingSeconds: 22,
+    edge: 0.53,
+    dryingSeconds: 44,
     /** Beads gathered along each 100 px of stroke, and their radius range. */
-    beadsPer100px: 9,
+    beadsPer100px: 13,
     beadMin: 0.8,
-    beadMax: 3.2,
+    beadMax: 5.5,
     /** Tiny drops the finger leaves behind on the clean glass, per 100 px. */
     residuePer100px: 5,
-    maxBeads: 700,
+    maxBeads: 300,
   },
 
   refog: {
