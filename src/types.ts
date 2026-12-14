@@ -47,5 +47,7 @@ export interface Renderer {
   wipe(segment: Segment): void;
   /** Softly fog over everything currently wiped. */
   refogAll(): void;
+  /** Config changed while running (tuning panel): rebuild whatever was baked from it. */
+  refresh(): void;
   render(frame: Frame): void;
 }

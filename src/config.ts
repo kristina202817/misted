@@ -2,7 +2,8 @@
  * Every tweakable value lives here. Lengths are CSS pixels unless noted,
  * times are seconds, colours are hex. The page reloads when you save.
  *
- * Fog still too dense? Lower fog.milk first, then fog.blur, then droplets.microOpacity.
+ * Open the page with ?debug=1 to try values live and copy them as JSON.
+ * Fog too dense? Lower fog.milk first, then fog.blur, then droplets.microOpacity.
  */
 export const config = {
   render: {
@@ -10,7 +11,7 @@ export const config = {
     maxDpr: 2,
     /** Lower the resolution automatically if frames get slow, but never below minDpr. */
     adaptive: true,
-    minDpr: 1.25,
+    minDpr: 1.6,
   },
 
   camera: {
@@ -28,29 +29,31 @@ export const config = {
     /** Blur radius (gaussian sigma) of the camera. */
     blur: 26,
     /** Share of cool white mixed in, 0–1. This is the "opacity" of the fog. */
-    milk: 0.22,
+    milk: 0.25,
     color: '#eef1f3',
-    /** Multipliers on the camera image: 1 = unchanged. */
-    brightness: 1.08,
-    contrast: 0.75,
-    saturation: 0.7,
+    /** 1 = unchanged. Lower contrast lifts the darks towards the fog colour; it never dims the lights. */
+    brightness: 1.1,
+    contrast: 0.85,
+    saturation: 0.8,
   },
 
-  /** Droplets are lenses: they show a displaced piece of the camera, never a flat colour. */
+  /** Droplets are clear water: they show a displaced, brightened piece of the camera. */
   droplets: {
     /** Micro-condensation: diameter range, how much of the glass it covers, how visible it is. */
-    microMin: 1,
-    microMax: 3,
-    microCoverage: 0.6,
-    microOpacity: 0.5,
+    microMin: 0.5,
+    microMax: 2,
+    microCoverage: 0.85,
+    microOpacity: 0.42,
     /** Larger drops: diameter range and how many there are. */
     largeMin: 3,
-    largeMax: 10,
-    largeCoverage: 0.55,
+    largeMax: 8,
+    largeCoverage: 0.35,
+    /** How much rarer large drops get towards the top, 0–1. */
+    largeTopFade: 0.85,
     /** How far a droplet bends the view. Higher = more inverted, more contrast. */
     refraction: 34,
     /** Specular glint from the top-left, and the thin dark rim opposite it, 0–1. */
-    highlight: 0.5,
+    highlight: 0.8,
     rimShade: 0.3,
   },
 
@@ -66,15 +69,10 @@ export const config = {
     speedResponse: 0.15,
   },
 
-  glass: {
-    /** Brightness of the clean mirror; 1 = untouched camera. */
-    clean: 0.95,
-  },
-
   /** Water the finger pushes aside. */
   water: {
-    /** Visibility of the thin wet edge along strokes, 0–1, and how long it lasts. */
-    edge: 0.75,
+    /** Brightness of the thin wet edge along strokes, 0–1, and how long it lasts. */
+    edge: 0.6,
     dryingSeconds: 22,
     /** Beads gathered along each 100 px of stroke, and their radius range. */
     beadsPer100px: 9,
@@ -88,6 +86,8 @@ export const config = {
   refog: {
     /** Time for clean glass to fog over completely. */
     seconds: 40,
+    /** Wiped glass stays perfectly clear this long before fog starts returning. */
+    holdSeconds: 6,
     /** Gentle low-frequency variation in that speed, 0–1. */
     unevenness: 0.22,
     /** Duration of the "Wipe all" breath. */
@@ -114,7 +114,7 @@ export const config = {
     lengthMax: 0.32,
     /** Trail width relative to the drop, and how clean it wipes the glass (0–1). */
     trailWidth: 0.95,
-    trailClarity: 0.85,
+    trailClarity: 1,
   },
 
   ui: {

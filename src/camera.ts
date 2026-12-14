@@ -15,6 +15,13 @@ export class Camera {
     });
   }
 
+  /** Asks the running camera for the size currently in config. */
+  applySize(): void {
+    const track = (this.video.srcObject as MediaStream | null)?.getVideoTracks()[0];
+    const { width, height } = config.camera;
+    void track?.applyConstraints({ facingMode: 'user', width, height }).catch(() => {});
+  }
+
   /** Must be called from a tap. Resolves to false if there is no camera or access is denied. */
   async start(): Promise<boolean> {
     // mediaDevices doesn't exist at all on plain-http pages.

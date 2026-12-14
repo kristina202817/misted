@@ -132,6 +132,26 @@ function frame(now: number): void {
 }
 requestAnimationFrame(frame);
 
+if (new URLSearchParams(location.search).get('debug') === '1') {
+  let queued = false;
+  void import('./debug').then(({ openDebugPanel }) => openDebugPanel((path) => {
+    if (path === '*' || path.startsWith('render.')) {
+      quality = 1;
+      msBefore = slowFor = 0;
+      adaptive = config.render.adaptive;
+    }
+    if (path === 'camera.width' || path === 'camera.height' || path === '*') camera.applySize();
+    if (queued) return;
+    queued = true;
+    // Sliders fire faster than frames; droplets only need baking once per frame.
+    requestAnimationFrame(() => {
+      queued = false;
+      resize();
+      renderer.refresh();
+    });
+  }));
+}
+
 if (import.meta.env.DEV) {
   // Handy in the console: misted.strokes, misted.stats()
   Object.assign(window, {

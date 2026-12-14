@@ -9,7 +9,8 @@ npm run dev      # prints a local and a Wi-Fi URL (https, self-signed certificat
 npm run build
 ```
 
-`?renderer=2d` forces the Canvas 2D fallback.
+`?renderer=2d` forces the Canvas 2D fallback. `?debug=1` opens a tuning panel with a control for
+every value in `src/config.ts` and a button that copies them as JSON.
 
 | File | Role |
 | --- | --- |
@@ -20,6 +21,7 @@ npm run build
 | `src/field.ts` | the glass itself: fog density, pushed water, re-fogging |
 | `src/drips.ts` | beads and running drops |
 | `src/input.ts` | pointers → smoothed segments, stored strokes |
+| `src/debug.ts` | tuning panel, loaded only with `?debug=1` |
 | `src/ui.ts` | wordmark, start screen, buttons |
 | `src/webgl.ts`, `src/canvas2d.ts` | the two renderers |
 | `src/gl.ts` | WebGL2 helpers |

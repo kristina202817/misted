@@ -67,10 +67,10 @@ in vec2 uv;
 out vec4 o;
 uniform sampler2D uField, uBrush;
 uniform vec2 uCss;
-uniform float uAge, uUneven, uDry, uSeconds;
+uniform float uAge, uUneven, uDry, uSeconds, uHold;
 uniform vec3 uBreath;       // progress before, progress after, seconds since it began
 ${NOISE}
-float clearness(float age) { return cos(min(age, 1.0) * 1.5708); }
+float clearness(float age) { return cos(clamp((age - uHold) / (1.0 - uHold), 0.0, 1.0) * 1.5708); }
 float breath(float t, float delay) { return 1.0 - smoothstep(0.0, 1.0, t * 1.6 - 0.6 * delay); }
 void main() {
   vec4 f = texture(uField, uv);
@@ -78,7 +78,7 @@ void main() {
   vec2 p = uv * uCss;
   float n = vnoise(p / 120.0) * 0.65 + vnoise(p / 48.0 + 40.0) * 0.35;
 
-  // Re-fogging: a faint haze at first, then thicker. Uniform apart from slow variation.
+  // Re-fogging: nothing for a while, then a faint haze, then thicker. Uniform apart from slow variation.
   float clear = 1.0 - f.r;
   float age = min(1.0, f.b + uAge * (1.0 + uUneven * (n * 2.0 - 1.0)));
   clear *= age >= 1.0 ? 0.0 : clearness(age) / max(clearness(f.b), 1e-3);
@@ -108,6 +108,7 @@ export class Field {
   private data = new Float32Array(MAX_SEGMENTS * FLOATS);
   private pending: Segment[] = [];
   private elapsed = 0;
+  /** How long fog is still changing, in units of refog.seconds. */
   private aliveFor = 0;
   /** Seconds since "Wipe all", or Infinity. */
   private sinceBreath = Infinity;
@@ -186,12 +187,13 @@ export class Field {
       .f('uCss', this.width, this.height)
       .f('uAge', seconds / refog.seconds)
       .f('uSeconds', refog.seconds)
+      .f('uHold', Math.min(0.9, refog.holdSeconds / refog.seconds))
       .f('uUneven', refog.unevenness)
       .f('uDry', Math.exp((-3 * seconds) / water.dryingSeconds))
       .f('uBreath', breathing ? before : 0, breathing ? after : 0, breathing ? this.sinceBreath : 0);
     drawFullscreen(gl);
     [this.a, this.b] = [this.b, this.a];
-    this.aliveFor -= seconds;
+    this.aliveFor -= seconds / refog.seconds;
   }
 
   private drawBrush(): void {
@@ -218,6 +220,6 @@ export class Field {
     gl.bindVertexArray(null);
     gl.blendEquation(gl.FUNC_ADD);
     gl.disable(gl.BLEND);
-    this.aliveFor = config.refog.seconds * 1.6;
+    this.aliveFor = 1 / Math.max(0.1, 1 - config.refog.unevenness) + 0.1;
   }
 }

@@ -91,6 +91,9 @@ export class Background {
     this.lastFrame = -1;
   }
 
+  /** Blurs again even if no new camera frame arrived. */
+  refresh(): void { this.dirty = true; }
+
   resize(width: number, height: number): void {
     const { gl, half } = this;
     this.width = width;

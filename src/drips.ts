@@ -57,7 +57,7 @@ export class Drips {
   /** When each coarse cell was last wiped; tells how much fog is there to turn into water. */
   private wipedAt = new Float32Array(1);
   private cols = 1;
-  private packed = new Float32Array((config.water.maxBeads + 64) * DROP_STRIDE);
+  private packed = new Float32Array(1200 * DROP_STRIDE);
 
   constructor(private emitTrail: (segment: Segment) => void) {}
 

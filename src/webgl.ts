@@ -1,7 +1,7 @@
-import { Background, REFLECTION } from './background';
+import { Background } from './background';
 import { config } from './config';
 import { Field } from './field';
-import { Fog, LENS } from './fog';
+import { Fog, GLASS } from './fog';
 import { FRAG_HEAD, Program, createInstances, supportsHalfFloat, type GL, type InstanceBuffer } from './gl';
 import { DROP_STRIDE, type Frame, type Renderer, type Segment } from './types';
 
@@ -27,10 +27,8 @@ in vec2 vQ;
 in vec2 vUv;
 flat in vec4 vLook;
 out vec4 o;
-uniform vec2 uCss;
-uniform float uDpr, uRefraction;
-${REFLECTION}
-${LENS}
+uniform float uDpr;
+${GLASS}
 void main() {
   vec2 q = vQ;
   // Running drops taper towards the top.
@@ -39,15 +37,12 @@ void main() {
   float d = length(q) * (1.0 + 0.06 * sin(a * 2.0 + vLook.y * 6.3) + 0.04 * sin(a * 3.0 + vLook.y * 37.0));
   float aa = 1.0 / (vLook.w * uDpr);
   float cover = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, d);
-  float shadow = 0.1 * (1.0 - smoothstep(0.75, 1.4, length(q + vec2(-0.08, 0.12))));
 
   vec2 n = q * min(1.0, 1.0 / max(d, 1e-3));
   vec2 bend = n * (0.55 + 0.45 * dot(n, n)) * (uRefraction + vLook.w * 5.0);
-  vec3 c = mix(mirrored(vUv - bend / uCss), vec3(0.93, 0.945, 0.953), 0.07);
-  c = lensShade(c, n, 1.25);
-
-  float alpha = cover + shadow * (1.0 - cover);
-  o = vec4(min(c, 1.0) * cover, alpha) * vLook.x;
+  float fog = texture(uField, vUv).r;
+  vec3 c = water(haze(through(vUv, fog), fog), mirrored(vUv - bend / uCss), n, 1.1, 1.0);
+  o = vec4(c * cover, cover) * vLook.x;
 }`;
 
 export class WebGLRenderer implements Renderer {
@@ -87,6 +82,11 @@ export class WebGLRenderer implements Renderer {
     this.fog.resize(width, height, dpr);
   }
 
+  refresh(): void {
+    this.background.refresh();
+    this.fog.resize(this.width, this.height, this.dpr);
+  }
+
   wipe(segment: Segment): void { this.field.add(segment); }
 
   refogAll(): void {
@@ -96,23 +96,19 @@ export class WebGLRenderer implements Renderer {
 
   render({ dt, drops, dropCount }: Frame): void {
     const { gl, background, field, fog } = this;
+    const burst = this.steamBurst(dt);
     background.update(dt);
     field.update(dt);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    fog.render(background, field.texture, this.steamBurst(dt));
+    fog.render(background, field.texture, burst);
 
     const count = Math.min(dropCount, MAX_DROPS);
     if (!count) return;
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    background.apply(this.dropPass.use(), 0)
-      .f('uCss', this.width, this.height)
-      .f('uDpr', this.dpr)
-      .f('uRefraction', config.droplets.refraction)
-      .f('uHighlight', config.droplets.highlight)
-      .f('uRimShade', config.droplets.rimShade);
+    fog.apply(this.dropPass.use(), background, field.texture, burst).f('uDpr', this.dpr);
     gl.bindVertexArray(this.dropInstances.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.dropInstances.buffer);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, drops, 0, count * DROP_STRIDE);

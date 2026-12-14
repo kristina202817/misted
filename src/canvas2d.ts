@@ -70,6 +70,8 @@ export class Canvas2DRenderer implements Renderer {
     this.sinceMask = Infinity;
   }
 
+  refresh(): void { this.resize(this.width, this.height, this.dpr); }
+
   refogAll(): void {
     for (const s of this.segments) s.dismissed = true;
     this.burst = 1;
@@ -98,7 +100,7 @@ export class Canvas2DRenderer implements Renderer {
     steam.globalCompositeOperation = 'source-over';
     steam.imageSmoothingQuality = 'high';
     steam.drawImage(this.blurred.canvas, 0, 0, width, height);
-    const veil = fog.milk + 0.06 + 0.16 * Math.sin(this.burst * Math.PI);
+    const veil = Math.min(1, 1 - fog.contrast * (1 - fog.milk) + 0.16 * Math.sin(this.burst * Math.PI));
     steam.fillStyle = rgba(hexToRgb(fog.color), veil);
     steam.fillRect(0, 0, width, height);
     steam.drawImage(this.droplets.canvas, 0, 0, width, height);
@@ -107,8 +109,6 @@ export class Canvas2DRenderer implements Renderer {
 
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.drawImage(this.room.canvas, 0, 0);
-    ctx.fillStyle = 'rgba(20,32,40,0.05)';
-    ctx.fillRect(0, 0, width, height);
     ctx.drawImage(this.steam.canvas, 0, 0, width, height);
     this.drawDrops(drops, dropCount);
   }
@@ -150,9 +150,11 @@ export class Canvas2DRenderer implements Renderer {
   private drawMask(): void {
     const { scratch, cut, width, height } = this;
     cut.ctx.clearRect(0, 0, width, height);
+    const hold = Math.min(0.9, config.refog.holdSeconds / config.refog.seconds);
     const groups = new Map<number, LiveSegment[]>();
     for (const s of this.segments) {
-      const key = Math.round(Math.cos((s.age * Math.PI) / 2) * s.strength * 20) / 20;
+      const age = s.dismissed ? s.age : Math.max(0, (s.age - hold) / (1 - hold));
+      const key = Math.round(Math.cos((age * Math.PI) / 2) * s.strength * 20) / 20;
       groups.set(key, [...(groups.get(key) ?? []), s]);
     }
     for (const [alpha, segments] of [...groups].sort((a, b) => a[0] - b[0])) {
@@ -179,10 +181,11 @@ export class Canvas2DRenderer implements Renderer {
     const { ctx } = layer;
     const { droplets: k } = config;
     ctx.scale(dpr, dpr);
-    const drop = (r: number, opacity: number) => {
+    const drop = (r: number, opacity: number, topFade = 0) => {
       const x = Math.random() * width;
       const y = Math.random() * height;
-      ctx.fillStyle = `rgba(60,72,80,${0.16 * opacity})`;
+      if (Math.random() < topFade * (1 - y / height)) return;
+      ctx.fillStyle = `rgba(255,255,255,${0.22 * opacity})`;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
@@ -196,7 +199,7 @@ export class Canvas2DRenderer implements Renderer {
       drop((k.microMin + Math.random() * (k.microMax - k.microMin)) / 2, k.microOpacity * 0.6);
     }
     for (let i = 0; i < (area / 500) * k.largeCoverage; i++) {
-      drop((k.largeMin + Math.random() ** 3 * (k.largeMax - k.largeMin)) / 2, 1);
+      drop((k.largeMin + Math.random() ** 3 * (k.largeMax - k.largeMin)) / 2, 1, k.largeTopFade);
     }
     return layer;
   }
@@ -210,7 +213,7 @@ export class Canvas2DRenderer implements Renderer {
       const r = drops[o + 2];
       const stretch = drops[o + 3];
       ctx.globalAlpha = drops[o + 4];
-      ctx.fillStyle = 'rgba(88,102,112,0.45)';
+      ctx.fillStyle = 'rgba(255,255,255,0.28)';
       ctx.beginPath();
       ctx.ellipse(x, y, r, r * stretch, 0, 0, Math.PI * 2);
       ctx.fill();
