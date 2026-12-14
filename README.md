@@ -1,10 +1,11 @@
 # Misted
 
-A fogged-up window at night. Write on the glass with a finger.
+A steamed-up mirror: the front camera sits behind the fog, and wiping it with a finger reveals you.
+The camera image is only drawn on the page. Nothing is recorded or uploaded.
 
 ```
 npm install
-npm run dev      # prints a local and a Wi-Fi URL
+npm run dev      # prints a local and a Wi-Fi URL (https, self-signed certificate)
 npm run build
 ```
 
@@ -13,11 +14,12 @@ npm run build
 | File | Role |
 | --- | --- |
 | `src/config.ts` | every tweakable value |
-| `src/background.ts` | the room: lights, lamp, streaks, blurred copy |
-| `src/fog.ts` | droplets, grain, final compositing |
+| `src/camera.ts` | front camera stream |
+| `src/background.ts` | the reflection: camera texture, blurred copy, camera-off gradient |
+| `src/fog.ts` | condensation droplets, final compositing |
 | `src/mask.ts` | wipe mask and re-fogging |
 | `src/drips.ts` | beads and running drops |
 | `src/input.ts` | pointers → smoothed segments, stored strokes |
-| `src/ui.ts` | wordmark, hint, buttons |
+| `src/ui.ts` | wordmark, start screen, buttons |
 | `src/webgl.ts`, `src/canvas2d.ts` | the two renderers |
 | `src/gl.ts` | WebGL2 helpers |

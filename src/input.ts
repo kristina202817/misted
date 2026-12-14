@@ -2,7 +2,6 @@ import { config } from './config';
 import { recenter, type Segment, type Stroke } from './types';
 
 interface Handlers {
-  onStart(): void;
   onSegment(pointerId: number, segment: Segment): void;
   onEnd(pointerId: number): void;
 }
@@ -21,7 +20,7 @@ interface Active {
 }
 
 /** The visible edge sits a little inside the mask's dome, so widen to compensate. */
-const VISIBLE_EDGE = 0.92;
+const VISIBLE_EDGE = 1;
 const MIN_STEP = 1.2;
 
 /** Turns pointers into smoothed segments, and records every stroke as normalized points. */
@@ -79,7 +78,6 @@ export class Input {
     this.strokes.push(stroke);
     this.active.set(e.pointerId, { stroke, size, px: x, py: y, pt: e.timeStamp, cx: x, cy: y, radius });
     this.record(stroke, x, y, e.timeStamp);
-    this.handlers.onStart();
     this.handlers.onSegment(e.pointerId, { ax: x, ay: y, bx: x, by: y, ra: radius, rb: radius, strength: 1 });
   };
 

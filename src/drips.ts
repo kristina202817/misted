@@ -21,8 +21,16 @@ interface Drip {
   trailX: number; trailY: number;
 }
 
-/** A point on a stroke; d is the distance along it. */
-interface TrackPoint { x: number; y: number; r: number; d: number }
+/** A point on a stroke: d is the distance along it, t the time in seconds. */
+interface TrackPoint { x: number; y: number; r: number; d: number; t: number }
+
+interface Track {
+  points: TrackPoint[];
+  /** Radius at touch-down, the normal width to compare against. */
+  baseRadius: number;
+  /** Drips already started by this stroke. */
+  started: number;
+}
 
 const CELL = 4;
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
@@ -34,14 +42,14 @@ const smooth = (t: number) => {
 export class Drips {
   private beads: Bead[] = [];
   private drips: Drip[] = [];
-  private tracks = new Map<number, TrackPoint[]>();
+  private tracks = new Map<number, Track>();
   private width = 1;
   private height = 1;
   private now = 0;
   /** Coarse grid of when each cell was last wiped, so beads avoid clear glass. */
   private wipedAt = new Float32Array(1);
   private cols = 1;
-  private packed = new Float32Array((config.wet.maxBeads + 64) * DROP_STRIDE);
+  private packed = new Float32Array((config.glass.maxBeads + 64) * DROP_STRIDE);
 
   constructor(private emitTrail: (segment: Segment) => void) {}
 
@@ -63,37 +71,44 @@ export class Drips {
     const dx = s.bx - s.ax;
     const dy = s.by - s.ay;
     const length = Math.hypot(dx, dy);
-    const { wet } = config;
+    const { glass } = config;
 
     if (length > 0.01) {
-      const expected = (length / 100) * wet.beadsPer100px;
+      const expected = (length / 100) * glass.beadsPer100px;
       let count = Math.floor(expected) + (Math.random() < expected % 1 ? 1 : 0);
       while (count-- > 0) {
         const t = Math.random();
         const side = Math.random() < 0.5 ? -1 : 1;
-        const off = (s.ra + (s.rb - s.ra) * t) * rand(0.84, 1.06) * side;
+        const off = (s.ra + (s.rb - s.ra) * t) * rand(0.9, 1.12) * side;
         const x = s.ax + dx * t - (dy / length) * off;
         const y = s.ay + dy * t + (dx / length) * off;
         if (this.recentlyWiped(x, y)) continue;
-        this.addBead(x, y, wet.beadMin + (wet.beadMax - wet.beadMin) * Math.random() ** 3);
+        this.addBead(x, y, glass.beadMin + (glass.beadMax - glass.beadMin) * Math.random() ** 3);
       }
     }
 
+    const t = performance.now() / 1000;
     let track = this.tracks.get(id);
-    if (!track) this.tracks.set(id, (track = [{ x: s.ax, y: s.ay, r: s.ra, d: 0 }]));
-    const d = track[track.length - 1].d + length;
-    track.push({ x: s.bx, y: s.by, r: s.rb, d });
+    if (!track) {
+      track = { points: [{ x: s.ax, y: s.ay, r: s.ra, d: 0, t }], baseRadius: s.ra, started: 0 };
+      this.tracks.set(id, track);
+    }
+    const d = track.points[track.points.length - 1].d + length;
+    track.points.push({ x: s.bx, y: s.by, r: s.rb, d, t });
     // Long continuous handwriting starts dripping before the finger lifts.
     if (d > 520) {
       this.startDrips(track);
-      this.tracks.delete(id);
+      track.points = [{ x: s.bx, y: s.by, r: s.rb, d: 0, t }];
     }
   }
 
   endStroke(id: number): void {
     const track = this.tracks.get(id);
-    if (track) this.startDrips(track);
     this.tracks.delete(id);
+    if (!track) return;
+    // The finger may have rested before lifting.
+    track.points.push({ ...track.points[track.points.length - 1], t: performance.now() / 1000 });
+    this.startDrips(track);
   }
 
   dismissAll(): void {
@@ -137,7 +152,7 @@ export class Drips {
   }
 
   private addBead(x: number, y: number, r: number, stretch = rand(0.95, 1.15)): void {
-    if (this.beads.length >= config.wet.maxBeads) this.beads.shift();
+    if (this.beads.length >= config.glass.maxBeads) this.beads.shift();
     const life = config.refog.seconds * rand(0.6, 1.1);
     this.beads.push({ x, y, r, stretch, seed: Math.random(), age: 0, life, fading: -1 });
   }
@@ -181,35 +196,47 @@ export class Drips {
     return this.now - (this.wipedAt[i] ?? -1e6) < config.refog.seconds * 0.6;
   }
 
-  /** Picks the spots where water would collect: low points, slow (thick) parts. */
-  private startDrips(track: TrackPoint[]): void {
+  /** Water only collects where the finger rested, or along wide strokes. */
+  private startDrips(track: Track): void {
     const { drips } = config;
-    const length = track[track.length - 1].d;
-    const expected = (length / 100) * drips.per100px * rand(0.6, 1.4);
-    const want = Math.min(drips.maxPerStroke, Math.floor(expected) + (Math.random() < expected % 1 ? 1 : 0));
-    if (want < 1) return;
+    const { points, baseRadius } = track;
+    const candidates: { p: TrackPoint; score: number }[] = [];
+    let wideLength = 0;
 
-    const meanRadius = track.reduce((sum, p) => sum + p.r, 0) / track.length;
-    const scored = track
-      .map((p, i) => {
-        let low = 0;
-        for (const dir of [-1, 1]) {
-          let j = i;
-          while (track[j + dir] && Math.abs(track[j].d - p.d) < 14) j += dir;
-          low += Math.max(-1, Math.min(1, (p.y - track[j].y) / 8));
-        }
-        return { p, score: low * 0.6 + (p.r / meanRadius - 1) * 3 + Math.random() * 0.8 };
-      })
-      .sort((a, b) => b.score - a.score);
+    points.forEach((p, i) => {
+      // How long the finger stayed within a few pixels of this point.
+      let j = i;
+      while (j + 1 < points.length && points[j + 1].d - p.d < 7) j++;
+      const rested = points[j].t - p.t;
+      if (rested >= drips.pauseSeconds) candidates.push({ p, score: 10 + rested });
 
+      const wide = p.r / baseRadius >= drips.wideFrom;
+      if (!wide) return;
+      if (i > 0) wideLength += p.d - points[i - 1].d;
+      // Water in a wide stroke runs to its lowest points.
+      let low = 0;
+      for (const dir of [-1, 1]) {
+        let k = i;
+        while (points[k + dir] && Math.abs(points[k].d - p.d) < 14) k += dir;
+        low += Math.max(-1, Math.min(1, (p.y - points[k].y) / 8));
+      }
+      candidates.push({ p, score: low + Math.random() });
+    });
+    candidates.sort((a, b) => b.score - a.score);
+
+    const expected = (wideLength / 100) * drips.widePer100px * rand(0.6, 1.4);
+    let fromWide = Math.floor(expected) + (Math.random() < expected % 1 ? 1 : 0);
     const chosen: TrackPoint[] = [];
-    for (const { p } of scored) {
-      if (chosen.length >= want || this.drips.length >= drips.maxActive) break;
-      if (chosen.some((c) => Math.hypot(c.x - p.x, c.y - p.y) < 30)) continue;
-      if (this.drips.some((d) => Math.abs(d.x - p.x) < 12 && Math.abs(d.y - p.y) < 40)) continue;
+    for (const { p, score } of candidates) {
+      if (track.started >= drips.maxPerStroke || this.drips.length >= drips.maxActive) break;
+      if (score < 10 && fromWide <= 0) break;
+      if (chosen.some((c) => Math.hypot(c.x - p.x, c.y - p.y) < 34)) continue;
+      if (this.drips.some((d) => Math.abs(d.x - p.x) < 14 && Math.abs(d.y - p.y) < 40)) continue;
+      if (score < 10) fromWide--;
       chosen.push(p);
+      track.started++;
       this.drips.push({
-        x: p.x + rand(-2, 2), y: p.y + p.r * 0.8, r: rand(drips.sizeMin, drips.sizeMax), seed: Math.random(),
+        x: p.x + rand(-2, 2), y: p.y + p.r * 0.85, r: rand(drips.sizeMin, drips.sizeMax), seed: Math.random(),
         delay: rand(0.05, 0.5) + (chosen.length - 1) * rand(0.2, 0.9),
         gather: 0, gatherFor: rand(drips.gatherMin, drips.gatherMax),
         v: 0, travelled: 0, length: this.height * rand(drips.lengthMin, drips.lengthMax), pause: 0,

@@ -1,7 +1,7 @@
-import { Background } from './background';
+import { Background, REFLECTION } from './background';
 import { config } from './config';
 import { Fog } from './fog';
-import { FRAG_HEAD, Program, createInstances, hexToRgb, supportsHalfFloat, type GL, type InstanceBuffer } from './gl';
+import { FRAG_HEAD, Program, createInstances, supportsHalfFloat, type GL, type InstanceBuffer } from './gl';
 import { Mask } from './mask';
 import { DROP_STRIDE, type Frame, type Renderer, type Segment } from './types';
 
@@ -27,10 +27,9 @@ in vec2 vQ;
 in vec2 vUv;
 flat in vec4 vLook;
 out vec4 o;
-uniform sampler2D uSharp, uBlur;
 uniform vec2 uCss;
-uniform vec3 uLamp;
-uniform float uDpr;
+uniform float uDpr, uMagnify;
+${REFLECTION}
 void main() {
   vec2 q = vQ;
   // Running drops taper towards the top.
@@ -39,19 +38,19 @@ void main() {
   float d = length(q) * (1.0 + 0.06 * sin(a * 2.0 + vLook.y * 6.3) + 0.04 * sin(a * 3.0 + vLook.y * 37.0));
   float aa = 1.0 / (vLook.w * uDpr);
   float cover = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, d);
-  float shadow = 0.34 * (1.0 - smoothstep(0.7, 1.45, length(q + vec2(0.0, 0.16))));
+  float shadow = 0.13 * (1.0 - smoothstep(0.75, 1.4, length(q + vec2(-0.06, 0.12))));
 
   vec2 n = q * min(1.0, 1.0 / max(d, 1e-3));
-  float z = sqrt(max(0.0, 1.0 - min(1.0, d * d)));
-  vec2 uv = vUv - n * (26.0 + vLook.w * 9.0) / uCss;   // a lens: the room, flipped
-  vec3 c = texture(uSharp, uv).rgb * 0.75 + texture(uBlur, uv).rgb * 0.3;
-  c *= 0.42 + 0.72 * z;
-  float under = max(0.0, dot(n, normalize(vec2(0.35, -0.94))));
-  c += uLamp * under * under * (1.0 - z) * 0.34;
-  c += vec3(1.0, 0.93, 0.84) * (1.0 - smoothstep(0.08, 0.3, distance(n, vec2(-0.33, 0.44)))) * 0.62;
+  float l = min(1.0, d);
+  float down = dot(n, vec2(0.45, -0.89));
+  vec3 c = mirrored(vUv - n * vLook.w * (1.0 - 1.0 / uMagnify) / uCss);
+  c = mix(c, vec3(0.9, 0.925, 0.935), 0.3);
+  c *= 1.0 - 0.32 * smoothstep(0.5, 1.0, l) * (0.65 - 0.35 * down);
+  c += 0.3 * smoothstep(0.35, 0.85, l) * max(0.0, down);
+  c += 0.85 * (1.0 - smoothstep(0.08, 0.32, distance(n, vec2(-0.32, 0.42))));
 
   float alpha = cover + shadow * (1.0 - cover);
-  o = vec4(c * cover, alpha) * vLook.x;
+  o = vec4(min(c, 1.0) * cover, alpha) * vLook.x;
 }`;
 
 export class WebGLRenderer implements Renderer {
@@ -64,7 +63,8 @@ export class WebGLRenderer implements Renderer {
   private width = 0;
   private height = 0;
   private dpr = 1;
-  private frameIndex = 0;
+  /** Seconds since "Wipe all", or Infinity. */
+  private sinceWipe = Infinity;
 
   constructor(private canvas: HTMLCanvasElement, private gl: GL) {
     const half = supportsHalfFloat(gl);
@@ -74,6 +74,8 @@ export class WebGLRenderer implements Renderer {
     this.dropPass = new Program(gl, DROP_VERT, DROP_FRAG);
     this.dropInstances = createInstances(gl, [4, 2], MAX_DROPS);
   }
+
+  setVideo(video: HTMLVideoElement | null): void { this.background.setVideo(video); }
 
   resize(width: number, height: number, dpr: number): void {
     this.canvas.width = Math.round(width * dpr);
@@ -86,36 +88,47 @@ export class WebGLRenderer implements Renderer {
     this.height = height;
     this.dpr = dpr;
     this.fog.resize(width, height, dpr);
-    this.frameIndex = 0;
   }
 
   wipe(segment: Segment): void { this.mask.add(segment); }
-  refogAll(): void { this.mask.refogAll(); }
 
-  render({ time, dt, drops, dropCount }: Frame): void {
+  refogAll(): void {
+    this.mask.refogAll();
+    this.sinceWipe = 0;
+  }
+
+  render({ dt, drops, dropCount }: Frame): void {
     const { gl, background, mask, fog } = this;
-    if (this.frameIndex++ % config.render.sceneEveryFrames === 0) background.render(time);
+    background.update(dt);
     mask.update(dt);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    fog.render(background.sharp, background.blurred, mask.texture);
+    fog.render(background, mask.texture, this.steamBurst(dt));
 
     const count = Math.min(dropCount, MAX_DROPS);
     if (!count) return;
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    this.dropPass.use()
-      .tex('uSharp', 0, background.sharp)
-      .tex('uBlur', 1, background.blurred)
+    background.apply(this.dropPass.use(), 0)
       .f('uCss', this.width, this.height)
       .f('uDpr', this.dpr)
-      .f('uLamp', ...hexToRgb(config.scene.lamp.color));
+      .f('uMagnify', config.condensation.magnify);
     gl.bindVertexArray(this.dropInstances.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.dropInstances.buffer);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, drops, 0, count * DROP_STRIDE);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
     gl.bindVertexArray(null);
     gl.disable(gl.BLEND);
+  }
+
+  /** A breath of steam: thickens fast, then settles back to normal fog. */
+  private steamBurst(dt: number): number {
+    const { wipeAllSeconds, steamBurst } = config.refog;
+    this.sinceWipe += dt;
+    const t = this.sinceWipe / (wipeAllSeconds * 1.7);
+    if (t >= 1) return 0;
+    const shape = t < 0.35 ? Math.sin((t / 0.35) * (Math.PI / 2)) : Math.cos(((t - 0.35) / 0.65) * (Math.PI / 2)) ** 2;
+    return steamBurst * shape;
   }
 }

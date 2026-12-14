@@ -1,4 +1,5 @@
 import './style.css';
+import { Camera } from './camera';
 import { Canvas2DRenderer } from './canvas2d';
 import { config } from './config';
 import { Drips } from './drips';
@@ -33,9 +34,24 @@ function createRenderer(): Renderer {
 let renderer = createRenderer();
 
 const drips = new Drips((trail) => renderer.wipe(trail));
-const ui = new UI(document.querySelector('#ui')!, { onWipeAll: wipeAll });
+let reflection: HTMLVideoElement | null = null;
+const camera = new Camera(() => {
+  reflection = null;
+  renderer.setVideo(null);
+  ui.showCameraOff();
+});
+const ui = new UI(document.querySelector('#ui')!, {
+  onStart: async () => {
+    if (await camera.start()) {
+      reflection = camera.video;
+      renderer.setVideo(reflection);
+    } else {
+      ui.showCameraOff();
+    }
+  },
+  onWipeAll: wipeAll,
+});
 const input = new Input(canvas, {
-  onStart: () => ui.hideHint(),
   onSegment: (id, segment) => {
     renderer.wipe(segment);
     drips.wipe(id, segment);
@@ -68,7 +84,7 @@ function resize(): void {
 window.addEventListener('resize', resize);
 resize();
 
-// Phones may drop the GPU context in the background; come back with clean, foggy glass.
+// Phones may drop the GPU context in the background; come back with a freshly fogged mirror.
 let contextLost = false;
 canvas.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
@@ -79,12 +95,11 @@ canvas.addEventListener('webglcontextrestored', () => {
   input.clear();
   drips.dismissAll();
   renderer = createRenderer();
+  renderer.setVideo(reflection);
   resize();
 });
 
-const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 let last = performance.now();
-let roomTime = 0;
 let frameMs = 16.7;
 let sinceChange = 0;
 let adaptive = config.render.adaptive;
@@ -96,9 +111,8 @@ function frame(now: number): void {
   last = now;
   if (contextLost) return;
 
-  if (!reducedMotion.matches) roomTime += Math.min(dt, 0.1);
   drips.update(dt);
-  renderer.render({ time: roomTime, dt, ...drips.pack() });
+  renderer.render({ dt, ...drips.pack() });
 
   // Trade a little sharpness for smoothness on slower phones.
   if (dt < 0.1) frameMs += (dt * 1000 - frameMs) * 0.1;

@@ -33,8 +33,6 @@ export function recenter(oldW: number, oldH: number, width: number, height: numb
 export const DROP_STRIDE = 6;
 
 export interface Frame {
-  /** Seconds since start. */
-  time: number;
   /** Seconds since the last frame (real time, not clamped). */
   dt: number;
   drops: Float32Array;
@@ -43,6 +41,8 @@ export interface Frame {
 
 export interface Renderer {
   readonly kind: 'webgl2' | 'canvas2d';
+  /** The camera feed to reflect, or null for the plain gradient. */
+  setVideo(video: HTMLVideoElement | null): void;
   resize(width: number, height: number, dpr: number): void;
   wipe(segment: Segment): void;
   /** Softly fog over everything currently wiped. */

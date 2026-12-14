@@ -6,13 +6,15 @@ import {
 import { recenter, type Segment } from './types';
 
 /**
- * The wipe mask. Each stroke leaves a soft dome of "clearness": 1 at its centre,
- * 0 at its edge. Re-fogging subtracts slowly from everything, so the thin edges
- * drop below the visible threshold first and lines close inwards.
+ * The wipe mask. Each stroke stamps two values:
+ *   shape – the clean, soft-edged footprint of the finger (its faint skirt is the rim)
+ *   life  – 1 at the centre falling to EDGE_LIFE at the border, counting down to 0
+ * A spot is clear while its life lasts, so lines mist over from the edges inwards.
  *
- *   R = live clearness · G = clearness being dismissed by "Wipe all"
+ *   R = life · G = shape · B, A = the same pair while "Wipe all" dismisses it
  */
 
+const EDGE_LIFE = 0.42;
 const FLOATS = 7;
 const MAX_SEGMENTS = 1024;
 const TICK = 0.05;
@@ -27,7 +29,7 @@ flat out vec3 vShape;
 out vec2 vPos;
 void main() {
   vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1);
-  float pad = max(aShape.x, aShape.y) * 1.35 + 1.0;
+  float pad = max(aShape.x, aShape.y) * 1.5 + 1.0;
   vPos = mix(min(aSeg.xy, aSeg.zw) - pad, max(aSeg.xy, aSeg.zw) + pad, c);
   vSeg = aSeg;
   vShape = aShape;
@@ -48,8 +50,9 @@ void main() {
   float d = length(ap - ab * h) / mix(vShape.x, vShape.y, h);
   float n = (vnoise(vPos * 0.16) - 0.5) * 1.1 + (vnoise(vPos * 0.55 + 31.0) - 0.5) * 0.7;
   d *= 1.0 + n * uIrregular;
-  float v = vShape.z * clamp(1.0 - pow(d, 2.6), 0.0, 1.0);
-  o = vec4(v, 0.0, 0.0, 0.0);
+  float e = min(d, 1.0);
+  float life = vShape.z * mix(1.0, ${EDGE_LIFE}, e * e) * step(d, 1.33);
+  o = vec4(life, 1.0 - smoothstep(0.74, 1.32, d), 0.0, 0.0);
 }`;
 
 const DECAY_FRAG = `${FRAG_HEAD}
@@ -61,16 +64,16 @@ uniform float uAmount, uWipeAmount, uUneven, uDither, uSeed;
 uniform bool uDismiss;
 ${NOISE}
 void main() {
-  vec2 m = texture(uTex, uv).rg;
-  if (uDismiss) m = vec2(0.0, max(m.r, m.g));
+  vec4 m = texture(uTex, uv);
+  if (uDismiss) m = vec4(0.0, 0.0, max(m.rg, m.ba));
   vec2 p = uv * uCss;
   float n = vnoise(p / 62.0) * 0.55 + vnoise(p / 17.0 + 40.0) * 0.45;
   float k = 1.0 + uUneven * (n * 2.0 - 1.0) * 1.4;
   float dither = (hash2(ivec2(gl_FragCoord.xy) + int(uSeed)).x - 0.5) * uDither;
-  m.r -= uAmount * k;
-  m.g -= uWipeAmount * k;
-  m += dither * step(0.004, m);
-  o = vec4(max(m, 0.0), 0.0, 0.0);
+  vec2 life = m.rb - vec2(uAmount, uWipeAmount) * k;
+  life = max(life + dither * step(0.004, life), 0.0);
+  vec2 shape = m.ga * step(0.0005, life);   // dead spots leave no trace for the next stroke
+  o = vec4(life.x, shape.x, life.y, shape.y);
 }`;
 
 export class Mask {
@@ -154,7 +157,7 @@ export class Mask {
     this.decay.use()
       .tex('uTex', 0, this.a!.texture)
       .f('uCss', this.width, this.height)
-      .f('uAmount', (seconds * 0.86) / refog.seconds)
+      .f('uAmount', seconds / refog.seconds)
       .f('uWipeAmount', seconds / refog.wipeAllSeconds)
       .f('uUneven', refog.unevenness)
       .f('uDither', this.half ? 0 : 1 / 255)
@@ -184,6 +187,6 @@ export class Mask {
     gl.bindVertexArray(null);
     gl.blendEquation(gl.FUNC_ADD);
     gl.disable(gl.BLEND);
-    this.aliveFor = config.refog.seconds * 2.2;
+    this.aliveFor = config.refog.seconds * 1.8;
   }
 }

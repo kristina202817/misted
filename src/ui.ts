@@ -1,36 +1,52 @@
 import { config } from './config';
 
+interface Handlers {
+  /** Runs inside the tap, so the browser allows the camera prompt. */
+  onStart(): Promise<void>;
+  onWipeAll(): void;
+}
+
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = '') {
+  const el = document.createElement(tag);
+  el.className = className;
+  el.textContent = text;
+  return el;
+}
+
 export class UI {
-  private hint: HTMLParagraphElement;
+  private note = element('p', 'note');
 
-  constructor(root: HTMLElement, handlers: { onWipeAll(): void }) {
-    const mark = document.createElement('h1');
-    mark.className = 'wordmark';
-    mark.textContent = 'Misted';
+  constructor(root: HTMLElement, handlers: Handlers) {
+    const mark = element('h1', 'wordmark', 'Misted');
+    this.note.setAttribute('role', 'status');
 
-    this.hint = document.createElement('p');
-    this.hint.className = 'hint';
-    this.hint.textContent = config.ui.hint;
-    this.hint.style.transitionDuration = `${config.ui.hintFadeSeconds}s`;
-
-    const wipe = document.createElement('button');
-    wipe.type = 'button';
-    wipe.textContent = 'Wipe all';
-    wipe.addEventListener('click', handlers.onWipeAll);
-
-    const send = document.createElement('button');
-    send.type = 'button';
-    send.textContent = 'Send';
+    const bar = element('div', 'actions');
+    const wipe = element('button', 'pill', 'Wipe all');
+    const send = element('button', 'pill', 'Send');
+    wipe.type = send.type = 'button';
     send.disabled = true; // next phase
-
-    const bar = document.createElement('div');
-    bar.className = 'actions';
+    wipe.addEventListener('click', handlers.onWipeAll);
     bar.append(wipe, send);
-    root.append(mark, this.hint, bar);
+    bar.inert = true;
+
+    const intro = element('div', 'intro');
+    const start = element('button', 'pill', config.ui.start);
+    start.type = 'button';
+    intro.append(element('p', 'intro-text', config.ui.intro), start);
+    start.addEventListener('click', async () => {
+      start.disabled = true;
+      start.textContent = config.ui.starting;
+      await handlers.onStart();
+      intro.classList.add('is-gone');
+      intro.inert = true;
+      bar.classList.add('is-on');
+      bar.inert = false;
+    });
+
+    root.append(mark, this.note, bar, intro);
   }
 
-  hideHint(): void {
-    this.hint.classList.add('is-gone');
-    this.hint.setAttribute('aria-hidden', 'true');
+  showCameraOff(): void {
+    this.note.textContent = config.ui.cameraOff;
   }
 }

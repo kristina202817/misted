@@ -5,10 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host",
+    "dev:local": "vite --mode plain",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host"
   },
   "devDependencies": {
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.3"
   },
