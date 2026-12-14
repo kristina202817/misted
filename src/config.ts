@@ -117,11 +117,44 @@ export const config = {
     trailClarity: 1,
   },
 
+  /** Notes sent as a link. */
+  note: {
+    /** Longest link content, in characters. Very long links break in some chat apps. */
+    maxChars: 6000,
+    /** Detail dropped when simplifying strokes, as a fraction of the screen's shorter side. */
+    simplify: 0.002,
+    /** Sending: how long the mirror takes to steam up over the writing. */
+    hideSeconds: 1.5,
+    /** Reading: holding the button until the glass is fully steamed. */
+    breatheSeconds: 1.5,
+    /** Fog stays this long after letting go, then takes this long to lift. */
+    lingerSeconds: 6,
+    evaporateSeconds: 5,
+    /** Drips that start from the letters. */
+    drips: 3,
+  },
+
   ui: {
     intro: 'A fogged mirror. Wipe it to see yourself.',
     start: 'Turn on mirror',
     starting: 'Turning on…',
     cameraOff: 'Camera off',
+    wipeAll: 'Wipe all',
+    send: 'Send',
+    tooLong: 'Keep it short — the mirror is small',
+    hidden: 'Your note is hidden in the mist.',
+    copyLink: 'Copy link',
+    copied: 'Copied',
+    copyFailed: 'Copy failed',
+    share: 'Share',
+    shareTitle: 'Someone left you a note on a misted mirror',
+    writeAnother: 'Write another',
+    introNote: 'Someone left you a note on this mirror.',
+    breatheHint: 'Breathe on the mirror',
+    breathe: 'Hold to breathe',
+    reply: 'Reply with a note',
+    introLost: 'This note has evaporated.',
+    writeOwn: 'Write your own',
   },
 };
 

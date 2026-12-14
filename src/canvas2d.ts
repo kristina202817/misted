@@ -36,6 +36,9 @@ export class Canvas2DRenderer implements Renderer {
   private sinceRoom = Infinity;
   private sinceMask = Infinity;
   private burst = 0;
+  private breathSeconds = 1;
+  private reading = false;
+  private vapour = 1;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
@@ -66,13 +69,22 @@ export class Canvas2DRenderer implements Renderer {
 
   wipe(segment: Segment): void {
     this.segments.push({ ...segment, age: 0, dismissed: false });
-    if (this.segments.length > 4000) this.segments.shift();
+    if (this.segments.length > 4000 && !this.reading) this.segments.shift();
     this.sinceMask = Infinity;
   }
 
   refresh(): void { this.resize(this.width, this.height, this.dpr); }
 
-  refogAll(): void {
+  setNote(segments: Segment[] | null): void {
+    this.reading = segments !== null;
+    this.segments = (segments ?? []).map((s) => ({ ...s, age: 0, dismissed: false }));
+    this.sinceMask = Infinity;
+  }
+
+  setVapour(level: number): void { this.vapour = level; }
+
+  refogAll(seconds: number): void {
+    this.breathSeconds = seconds;
     for (const s of this.segments) s.dismissed = true;
     this.burst = 1;
   }
@@ -86,14 +98,14 @@ export class Canvas2DRenderer implements Renderer {
     }
     const wiping = this.segments.some((s) => s.dismissed);
     for (const s of this.segments) {
-      s.age += s.dismissed ? dt / refog.wipeAllSeconds : dt / refog.seconds;
+      s.age += s.dismissed ? dt / this.breathSeconds : this.reading ? 0 : dt / refog.seconds;
     }
     this.segments = this.segments.filter((s) => s.age < 1);
     if ((this.sinceMask += dt) > (wiping ? 0 : 0.12)) {
       this.sinceMask = 0;
       this.drawMask();
     }
-    this.burst = Math.max(0, this.burst - dt / (refog.wipeAllSeconds * 1.7));
+    this.burst = Math.max(0, this.burst - dt / (this.breathSeconds * 1.7));
 
     const steam = this.steam.ctx;
     steam.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -109,7 +121,10 @@ export class Canvas2DRenderer implements Renderer {
 
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.drawImage(this.room.canvas, 0, 0);
+    const v = this.reading ? this.vapour : 1;
+    ctx.globalAlpha = v * v * (3 - 2 * v);
     ctx.drawImage(this.steam.canvas, 0, 0, width, height);
+    ctx.globalAlpha = 1;
     this.drawDrops(drops, dropCount);
   }
 

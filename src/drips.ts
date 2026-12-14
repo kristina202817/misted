@@ -54,6 +54,7 @@ export class Drips {
   private width = 1;
   private height = 1;
   private now = 0;
+  private fadeSeconds = 1;
   /** When each coarse cell was last wiped; tells how much fog is there to turn into water. */
   private wipedAt = new Float32Array(1);
   private cols = 1;
@@ -109,7 +110,22 @@ export class Drips {
     }
   }
 
-  dismissAll(): void {
+  /** Lets a few drops go from these spots, e.g. the low points of a note. */
+  weep(spots: { x: number; y: number }[]): void {
+    const { drips } = config;
+    for (const { x, y } of spots) {
+      this.drips.push({
+        x, y, seed: Math.random(), r: rand(drips.sizeMin, drips.sizeMax),
+        delay: rand(0, 1.2), gather: 0, gatherFor: rand(drips.gatherMin, drips.gatherMax),
+        v: 0, travelled: 0, pause: 0, length: this.height * rand(drips.lengthMin, drips.lengthMax) * 0.8,
+        trailX: x, trailY: y - 4,
+      });
+    }
+  }
+
+  /** Everything loose fades within this time. */
+  dismissAll(seconds: number): void {
+    this.fadeSeconds = seconds;
     for (const d of this.drips) if (d.gather > 0) this.beads.push(this.toBead(d));
     this.drips = [];
     this.pools = [];
@@ -123,7 +139,7 @@ export class Drips {
     this.beads = this.beads.filter((b) => {
       b.age += realDt;
       if (b.fading >= 0) b.fading += realDt;
-      return b.age < b.life && b.fading < config.refog.wipeAllSeconds;
+      return b.age < b.life && b.fading < this.fadeSeconds;
     });
     const dt = Math.min(realDt, 0.05);
     this.drips = this.drips.filter((d) => this.updateDrip(d, dt));
@@ -141,7 +157,7 @@ export class Drips {
       n++;
     };
     for (const b of this.beads) {
-      const out = b.fading >= 0 ? 1 - smooth(b.fading / config.refog.wipeAllSeconds) : 1;
+      const out = b.fading >= 0 ? 1 - smooth(b.fading / this.fadeSeconds) : 1;
       const alive = smooth(b.age / 0.35) * (1 - smooth((b.age / b.life - 0.7) / 0.3)) * out;
       if (alive > 0.02) push(b.x, b.y, b.r * (0.5 + 0.5 * alive), b.stretch, Math.min(1, alive * 1.5), b.seed);
     }

@@ -4,6 +4,8 @@ import { recenter, type Segment, type Stroke } from './types';
 interface Handlers {
   onSegment(pointerId: number, segment: Segment): void;
   onEnd(pointerId: number): void;
+  /** Strokes were added or cleared. */
+  onChange(): void;
 }
 
 interface Active {
@@ -26,6 +28,8 @@ const MIN_STEP = 1.2;
 /** Turns pointers into smoothed segments, and records every stroke as normalized points. */
 export class Input {
   readonly strokes: Stroke[] = [];
+  /** False while the mirror is only for looking. */
+  enabled = true;
   private active = new Map<number, Active>();
   private startedAt = 0;
   private width = window.innerWidth;
@@ -64,21 +68,23 @@ export class Input {
   clear(): void {
     this.strokes.length = 0;
     this.active.clear();
+    this.handlers.onChange();
   }
 
   private down = (e: PointerEvent): void => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !this.enabled) return;
     this.canvas.setPointerCapture(e.pointerId);
     if (!this.strokes.length) this.startedAt = e.timeStamp;
     const size = e.pointerType === 'mouse' ? config.brush.sizeMouse : config.brush.sizeTouch;
     const radius = size / 2 / VISIBLE_EDGE;
     const x = e.clientX;
     const y = e.clientY;
-    const stroke: Stroke = { points: [] };
+    const stroke: Stroke = { size, points: [] };
     this.strokes.push(stroke);
     this.active.set(e.pointerId, { stroke, size, px: x, py: y, pt: e.timeStamp, cx: x, cy: y, radius });
     this.record(stroke, x, y, e.timeStamp);
     this.handlers.onSegment(e.pointerId, { ax: x, ay: y, bx: x, by: y, ra: radius, rb: radius, strength: 1 });
+    this.handlers.onChange();
   };
 
   private move = (e: PointerEvent): void => {

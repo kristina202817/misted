@@ -96,13 +96,32 @@ void main() {
   o = vec4(1.0 - clear, water, age, 1.0);
 }`;
 
+// The recipient's glass: the same fog, but only as much of it as has been breathed on.
+const VAPOUR_FRAG = `${FRAG_HEAD}
+in vec2 uv;
+out vec4 o;
+uniform sampler2D uField;
+uniform vec2 uCss;
+uniform float uVapour;
+${NOISE}
+void main() {
+  vec4 f = texture(uField, uv);
+  vec2 p = uv * uCss;
+  float n = vnoise(p / 120.0) * 0.65 + vnoise(p / 48.0 + 40.0) * 0.35;
+  float delay = clamp(length(uv - 0.5) * 1.3 + (n - 0.5) * 0.5, 0.0, 1.0);
+  float v = smoothstep(0.0, 1.0, uVapour * 1.6 - 0.6 * delay);
+  o = vec4(f.rg * v, f.b, 1.0);
+}`;
+
 export class Field {
   private stamp: Program;
   private step: Program;
+  private veil: Program;
   private instances: InstanceBuffer;
   private a?: Target;
   private b?: Target;
   private brush?: Target;
+  private veiled?: Target;
   private width = 1;
   private height = 1;
   private data = new Float32Array(MAX_SEGMENTS * FLOATS);
@@ -112,14 +131,19 @@ export class Field {
   private aliveFor = 0;
   /** Seconds since "Wipe all", or Infinity. */
   private sinceBreath = Infinity;
+  private breathSeconds = 1;
+  /** Reading someone's note: fog doesn't grow back by itself, setVapour() decides. */
+  private reading = false;
+  vapour = 0;
 
   constructor(private gl: GL, private half: boolean) {
     this.stamp = new Program(gl, STAMP_VERT, STAMP_FRAG);
     this.step = new Program(gl, FULLSCREEN_VERT, UPDATE_FRAG);
+    this.veil = new Program(gl, FULLSCREEN_VERT, VAPOUR_FRAG);
     this.instances = createInstances(gl, [4, 3], MAX_SEGMENTS);
   }
 
-  get texture(): WebGLTexture { return this.a!.texture; }
+  get texture(): WebGLTexture { return (this.reading ? this.veiled! : this.a!).texture; }
 
   resize(width: number, height: number): void {
     const { gl } = this;
@@ -131,12 +155,12 @@ export class Field {
     this.height = height;
     disposeTarget(gl, this.b);
     disposeTarget(gl, this.brush);
+    disposeTarget(gl, this.veiled);
     this.a = createTarget(gl, width, height, this.half);
     this.b = createTarget(gl, width, height, this.half);
     this.brush = createTarget(gl, width, height, false);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.a.fbo);
-    gl.clearColor(1, 0, 1, 1); // fully fogged
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    this.veiled = createTarget(gl, width, height, this.half);
+    this.fill();
     if (old) {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, old.fbo);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.a.fbo);
@@ -149,18 +173,47 @@ export class Field {
     }
   }
 
+  /** Covers the glass in untouched fog. */
+  private fill(): void {
+    const { gl } = this;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.a!.fbo);
+    gl.clearColor(1, 0, 1, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+
+  setNote(segments: Segment[] | null): void {
+    this.reading = segments !== null;
+    this.sinceBreath = Infinity;
+    this.pending = segments?.slice() ?? [];
+    this.fill();
+    if (segments) this.run(0);
+    this.aliveFor = 0;
+  }
+
   add(segment: Segment): void {
     this.pending.push(segment);
   }
 
-  refogAll(): void {
+  refogAll(seconds: number): void {
     if (this.pending.length) this.run(0);
+    this.breathSeconds = seconds;
     this.sinceBreath = 0;
   }
 
   update(dt: number): void {
+    if (!this.reading) return this.advance(dt);
+    const breathing = this.sinceBreath < this.breathSeconds;
+    if (this.pending.length || breathing) this.run(breathing ? dt : 0);
+    const { gl } = this;
+    gl.disable(gl.BLEND);
+    bindTarget(gl, this.veiled!);
+    this.veil.use().tex('uField', 0, this.a!.texture).f('uCss', this.width, this.height).f('uVapour', this.vapour);
+    drawFullscreen(gl);
+  }
+
+  private advance(dt: number): void {
     this.elapsed += dt;
-    const breathing = this.sinceBreath < config.refog.wipeAllSeconds;
+    const breathing = this.sinceBreath < this.breathSeconds;
     if (!this.pending.length && !breathing && (this.aliveFor <= 0 || this.elapsed < TICK)) {
       if (this.aliveFor <= 0) this.elapsed = 0;
       return;
@@ -174,9 +227,9 @@ export class Field {
     const { refog, water } = config;
     this.drawBrush();
 
-    const before = Math.min(1, this.sinceBreath / refog.wipeAllSeconds);
+    const before = Math.min(1, this.sinceBreath / this.breathSeconds);
     this.sinceBreath += seconds;
-    const after = Math.min(1, this.sinceBreath / refog.wipeAllSeconds);
+    const after = Math.min(1, this.sinceBreath / this.breathSeconds);
     const breathing = before < 1;
 
     gl.disable(gl.BLEND);
@@ -190,7 +243,9 @@ export class Field {
       .f('uHold', Math.min(0.9, refog.holdSeconds / refog.seconds))
       .f('uUneven', refog.unevenness)
       .f('uDry', Math.exp((-3 * seconds) / water.dryingSeconds))
-      .f('uBreath', breathing ? before : 0, breathing ? after : 0, breathing ? this.sinceBreath : 0);
+      .f('uBreath', breathing ? before : 0, breathing ? after : 0,
+        // Nobody writes on a mirror they're reading, so there the breath covers everything.
+        breathing && !this.reading ? this.sinceBreath : 0);
     drawFullscreen(gl);
     [this.a, this.b] = [this.b, this.a];
     this.aliveFor -= seconds / refog.seconds;

@@ -1,11 +1,13 @@
 import './style.css';
+import { Breath } from './breath';
 import { Camera } from './camera';
 import { Canvas2DRenderer } from './canvas2d';
 import { config } from './config';
 import { Drips } from './drips';
 import { Input } from './input';
-import type { Renderer } from './types';
-import { UI } from './ui';
+import { clearHash, encodeNote, layoutNote, noteLink, readHash } from './note';
+import type { Renderer, Segment } from './types';
+import { UI, type Mode } from './ui';
 import { WebGLRenderer } from './webgl';
 
 let canvas = document.querySelector<HTMLCanvasElement>('#glass')!;
@@ -33,6 +35,13 @@ function createRenderer(): Renderer {
 
 let renderer = createRenderer();
 
+/** The note in this page's link, if any. Dropped when the recipient starts writing a reply. */
+const opened = readHash();
+let note = opened.kind === 'note' ? opened.note : null;
+let noteSegments: Segment[] = [];
+// Opening another note in the same tab only changes the hash, so start over.
+window.addEventListener('hashchange', () => location.reload());
+
 const drips = new Drips((trail) => renderer.wipe(trail));
 let reflection: HTMLVideoElement | null = null;
 const camera = new Camera(() => {
@@ -40,8 +49,9 @@ const camera = new Camera(() => {
   renderer.setVideo(null);
   ui.showCameraOff();
 });
-const ui = new UI(document.querySelector('#ui')!, {
+const ui = new UI(document.querySelector('#ui')!, { none: 'write', note: 'read', broken: 'lost' }[opened.kind] as Mode, {
   onStart: async () => {
+    if (opened.kind === 'broken') clearHash();
     if (await camera.start()) {
       reflection = camera.video;
       renderer.setVideo(reflection);
@@ -49,7 +59,19 @@ const ui = new UI(document.querySelector('#ui')!, {
       ui.showCameraOff();
     }
   },
-  onWipeAll: wipeAll,
+  onWipeAll: () => steamUp(config.refog.wipeAllSeconds),
+  onSend: send,
+  onWriteAnother: () => {
+    ui.showWriting();
+    input.enabled = true;
+  },
+  onBreathe: (holding) => {
+    if (!note) return; // already replying
+    if (holding) breath.hold();
+    else breath.release();
+    if (holding) ui.showHint(false);
+  },
+  onReply: reply,
 });
 const input = new Input(canvas, {
   onSegment: (id, segment) => {
@@ -57,12 +79,80 @@ const input = new Input(canvas, {
     drips.wipe(id, segment);
   },
   onEnd: (id) => drips.endStroke(id),
+  onChange: () => ui.setCanSend(input.strokes.length > 0),
 });
+input.enabled = !note;
 
-function wipeAll(): void {
+const breath = new Breath({
+  onSteamed: () => drips.weep(lowPoints(noteSegments, config.note.drips)),
+  onLifting: () => drips.dismissAll(config.note.evaporateSeconds * 0.5),
+  onClear: () => {
+    placeNote(); // also dries up the trails of old drips
+    ui.showHint(true);
+  },
+});
+/** Seconds left of the change from reading to writing. */
+let turning = 0;
+
+/** Fog takes back everything on the glass. */
+function steamUp(seconds: number): void {
   input.clear();
-  drips.dismissAll();
-  renderer.refogAll();
+  drips.dismissAll(seconds);
+  renderer.refogAll(seconds);
+}
+
+function send(): void {
+  const encoded = encodeNote(input.strokes, window.innerWidth, window.innerHeight);
+  if (!encoded) return;
+  if (encoded.length > config.note.maxChars) {
+    ui.say(config.ui.tooLong);
+    return;
+  }
+  input.enabled = false;
+  ui.showWriting(false);
+  steamUp(config.note.hideSeconds);
+  setTimeout(() => ui.showSheet(noteLink(encoded)), config.note.hideSeconds * 1000);
+}
+
+function reply(): void {
+  clearHash();
+  note = null;
+  noteSegments = [];
+  turning = config.note.breatheSeconds;
+  breath.hold();
+  steamUp(turning * 0.8);
+  ui.showWriting();
+}
+
+/** Lays the note out for this screen, clear of the wordmark and the controls. */
+function placeNote(): void {
+  if (!note) return;
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  // Matches the .reader layout in style.css: controls below, or beside it on low screens.
+  const side = height <= 500 ? 200 : 24;
+  const top = height <= 500 ? 24 : 72;
+  const bottom = height <= 500 ? 24 : 250;
+  const area = { x: side, y: top, width: Math.max(40, width - side * 2), height: Math.max(40, height - top - bottom) };
+  noteSegments = layoutNote(note, area, Math.min(width, height));
+  renderer.setNote(noteSegments);
+}
+
+/** Where water would gather: low spots of the writing, well apart from each other. */
+function lowPoints(segments: Segment[], count: number): { x: number; y: number }[] {
+  const ends = segments
+    .filter((s, i) => {
+      const next = segments[i + 1];
+      const joined = next && next.ax === s.bx && next.ay === s.by;
+      return s.by >= s.ay && (!joined || next.by < next.ay);
+    })
+    .map((s) => ({ x: s.bx, y: s.by + s.rb * 0.8 }))
+    .sort(() => Math.random() - 0.5);
+  const spots: { x: number; y: number }[] = [];
+  for (const p of ends) {
+    if (spots.length < count && spots.every((q) => Math.abs(q.x - p.x) > 24)) spots.push(p);
+  }
+  return spots;
 }
 
 /** Drops below 1 on devices that can't keep up. */
@@ -80,7 +170,10 @@ function resize(): void {
   input.resize(width, height);
   drips.resize(width, height);
   renderer.resize(width, height, currentDpr());
+  if (width !== laidOut.width || height !== laidOut.height) placeNote();
+  laidOut = { width, height };
 }
+let laidOut = { width: 0, height: 0 };
 window.addEventListener('resize', resize);
 resize();
 
@@ -93,9 +186,10 @@ canvas.addEventListener('webglcontextlost', (e) => {
 canvas.addEventListener('webglcontextrestored', () => {
   contextLost = false;
   input.clear();
-  drips.dismissAll();
+  drips.dismissAll(0);
   renderer = createRenderer();
   renderer.setVideo(reflection);
+  laidOut.width = 0;
   resize();
 });
 
@@ -112,6 +206,14 @@ function frame(now: number): void {
   last = now;
   if (contextLost) return;
 
+  if (note || turning > 0) {
+    breath.update(dt);
+    renderer.setVapour(breath.level);
+    if (!note && (turning -= dt) <= 0) {
+      renderer.setNote(null);
+      input.enabled = true;
+    }
+  }
   drips.update(dt);
   renderer.render({ dt, ...drips.pack() });
 

@@ -1,4 +1,5 @@
 import './debug.css';
+import { copyText } from './clipboard';
 import { config } from './config';
 
 /** Tuning panel for ?debug=1: a live control for every visual value in config.ts. */
@@ -58,6 +59,13 @@ const RANGES: Record<string, [number, number, number]> = {
   'drips.lengthMax': [0, 1, 0.01],
   'drips.trailWidth': [0.2, 2, 0.05],
   'drips.trailClarity': [0, 1, 0.01],
+  'note.maxChars': [500, 12000, 100],
+  'note.simplify': [0.0005, 0.01, 0.0005],
+  'note.hideSeconds': [0.3, 5, 0.1],
+  'note.breatheSeconds': [0.3, 5, 0.1],
+  'note.lingerSeconds': [0, 30, 0.5],
+  'note.evaporateSeconds': [0.5, 20, 0.5],
+  'note.drips': [0, 10, 1],
 };
 
 /** The groups worth reaching first. The rest follow in config order. */
@@ -154,21 +162,4 @@ export function openDebugPanel(onChange: (path: string) => void): void {
   bar.append(copy, reset, toggle);
   panel.append(bar, body);
   document.body.append(panel);
-}
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    // Plain http and some in-app browsers have no clipboard API.
-    const area = element('textarea');
-    area.value = text;
-    area.style.cssText = 'position:fixed;top:0;opacity:0;user-select:text;-webkit-user-select:text';
-    document.body.append(area);
-    area.select();
-    const ok = document.execCommand('copy');
-    area.remove();
-    return ok;
-  }
 }

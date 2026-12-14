@@ -6,6 +6,8 @@ export interface StrokePoint {
 }
 
 export interface Stroke {
+  /** Line width in CSS px. */
+  size: number;
   points: StrokePoint[];
 }
 
@@ -46,7 +48,14 @@ export interface Renderer {
   resize(width: number, height: number, dpr: number): void;
   wipe(segment: Segment): void;
   /** Softly fog over everything currently wiped. */
-  refogAll(): void;
+  refogAll(seconds: number): void;
+  /**
+   * Recipient's mirror: these lines never fog, the rest does as far as setVapour() says.
+   * null goes back to a normal, fully fogged mirror.
+   */
+  setNote(segments: Segment[] | null): void;
+  /** Breath on the recipient's mirror, 0 = clean glass, 1 = fully steamed. */
+  setVapour(level: number): void;
   /** Config changed while running (tuning panel): rebuild whatever was baked from it. */
   refresh(): void;
   render(frame: Frame): void;

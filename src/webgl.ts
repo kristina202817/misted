@@ -1,5 +1,4 @@
 import { Background } from './background';
-import { config } from './config';
 import { Field } from './field';
 import { Fog, GLASS } from './fog';
 import { FRAG_HEAD, Program, createInstances, supportsHalfFloat, type GL, type InstanceBuffer } from './gl';
@@ -57,6 +56,7 @@ export class WebGLRenderer implements Renderer {
   private dpr = 1;
   /** Seconds since "Wipe all", or Infinity. */
   private sinceWipe = Infinity;
+  private burstSeconds = 1;
 
   constructor(private canvas: HTMLCanvasElement, private gl: GL) {
     const half = supportsHalfFloat(gl);
@@ -89,8 +89,13 @@ export class WebGLRenderer implements Renderer {
 
   wipe(segment: Segment): void { this.field.add(segment); }
 
-  refogAll(): void {
-    this.field.refogAll();
+  setNote(segments: Segment[] | null): void { this.field.setNote(segments); }
+
+  setVapour(level: number): void { this.field.vapour = level; }
+
+  refogAll(seconds: number): void {
+    this.field.refogAll(seconds);
+    this.burstSeconds = seconds * 1.8;
     this.sinceWipe = 0;
   }
 
@@ -120,7 +125,7 @@ export class WebGLRenderer implements Renderer {
   /** A breath whitens the glass for a moment before it settles into normal fog. */
   private steamBurst(dt: number): number {
     this.sinceWipe += dt;
-    const t = this.sinceWipe / (config.refog.wipeAllSeconds * 1.8);
+    const t = this.sinceWipe / this.burstSeconds;
     return t < 1 ? 0.16 * Math.sin(t * Math.PI) ** 2 : 0;
   }
 }
