@@ -11,12 +11,14 @@
     "images": "node scripts/images.mjs"
   },
   "devDependencies": {
+    "@types/node": "^24.19.5",
     "@vitejs/plugin-basic-ssl": "^2.3.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.3"
   },
   "dependencies": {
     "@fontsource/newsreader": "^5.3.1",
+    "@upstash/redis": "^1.41.1",
     "lz-string": "^1.5.0"
   }
 }

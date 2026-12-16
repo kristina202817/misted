@@ -7,7 +7,7 @@ import { config } from './config';
 import { Drips } from './drips';
 import { Input } from './input';
 import { Mic } from './mic';
-import { clearHash, encodeNote, layoutNote, noteLink, readHash } from './note';
+import { clearHash, encodeNote, layoutNote, openLink, shareLink } from './note';
 import type { Renderer, Segment } from './types';
 import { UI, type Mode } from './ui';
 import { WebGLRenderer } from './webgl';
@@ -38,7 +38,8 @@ function createRenderer(): Renderer {
 let renderer = createRenderer();
 
 /** The note in this page's link, if any. Dropped when the recipient starts writing a reply. */
-const opened = readHash();
+// A short link has to be fetched first; until then the page shows plain fog.
+const opened = await openLink();
 let note = opened.kind === 'note' ? opened.note : null;
 let noteSegments: Segment[] = [];
 // Opening another note in the same tab only changes the hash, so start over.
@@ -143,7 +144,9 @@ function send(): void {
   input.enabled = false;
   ui.showWriting(false);
   steamUp(config.note.hideSeconds);
-  setTimeout(() => ui.showSheet(noteLink(encoded)), config.note.hideSeconds * 1000);
+  // Saving runs while the mirror steams up, so a short link is usually ready in time.
+  const link = shareLink(encoded);
+  setTimeout(async () => ui.showSheet(await link), config.note.hideSeconds * 1000);
 }
 
 function reply(): void {

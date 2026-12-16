@@ -27,9 +27,12 @@ second. Breath is louder than the room, noise-like rather than tonal, low in fre
 and lasts longer than a knock. That keeps most speech and music from fogging the mirror. The sound is only
 measured, never stored.
 
-**The note lives in the link.** Strokes are simplified, quantized and compressed into the part of
-the URL after `#`, which browsers don't send to the server. There is no backend, no database and
-no account, and so no copy of your note to delete.
+**A note is a few hundred characters.** Strokes are simplified, quantized and compressed into a
+short string. Sending it stores that string for 30 days in Upstash Redis, through one small Vercel
+function ([`api/notes.ts`](api/notes.ts)), and the link becomes `misted.vercel.app/n/<id>`. Notes
+expire on their own, there are no accounts, and each address can send 30 notes an hour. If saving
+fails, the whole note goes into the link instead (`#n=…`), which never reaches a server; those
+links keep working too.
 
 Built with TypeScript, WebGL2 and Vite. No framework. A Canvas 2D version covers browsers without
 WebGL2.
@@ -53,6 +56,9 @@ the camera over https, so the server makes its own certificate: accept the brows
 | `npm run build` | type-check and build into `dist/` |
 | `npm run images` | redraw the link preview and icons with the app's own fog (needs Chrome) |
 
+Locally there is no note storage, so Send makes long `#n=` links. To try short links, run
+`npx vercel env pull` and then `npx vercel dev` instead.
+
 Add `?debug=1` to the address for a tuning panel with a live breath meter and every value from
 `src/config.ts`. `?renderer=2d` forces the Canvas 2D version.
 
@@ -68,7 +74,8 @@ Every push to `main` goes live on Vercel by itself.
 | `src/background.ts` | the reflection: camera, blurred copies, camera-off gradient |
 | `src/drips.ts` | beads and running drops |
 | `src/input.ts` | pointers → smooth strokes |
-| `src/note.ts` | strokes ↔ link, and fitting a note to the screen |
+| `src/note.ts` | strokes ↔ text ↔ link, and fitting a note to the screen |
+| `api/notes.ts` | stores notes for 30 days, rate limit |
 | `src/mic.ts` | microphone → breath intensity |
 | `src/breath.ts`, `src/bloom.ts` | how much breath is on the glass, and its shape |
 | `src/camera.ts` | camera and microphone access |

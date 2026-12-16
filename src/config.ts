@@ -185,6 +185,8 @@ export const config = {
     writeOwn: 'Write your own',
     about: 'Write a note on a fogged mirror. It stays hidden until someone breathes on the glass.',
     privacy: 'Camera and microphone stay on your device. Nothing is recorded.',
+    /** Must match DAYS in api/notes.ts. */
+    storage: 'A note you send is stored online so its link can stay short. Notes evaporate after 30 days.',
     madeBy: 'Made by',
     author: 'Kristina',
     /** TODO: your portfolio, e.g. 'https://…'. While it's empty the name isn't clickable. */

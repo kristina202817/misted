@@ -99,19 +99,64 @@ export function decodeNote(text: string): Note | null {
   return note;
 }
 
+/** Where links point: the public address once deployed, this page while developing. */
+const home = () => __SITE__ || location.origin;
+
+/** A link that carries the whole note. Works without any server. */
 export function noteLink(encoded: string): string {
-  return (__SITE__ ? `${__SITE__}/` : location.origin + location.pathname) + KEY + encoded;
+  return `${home()}/${KEY}${encoded}`;
 }
 
-/** What the current URL holds: no note at all, a readable one, or a broken one. */
-export function readHash(): { kind: 'none' } | { kind: 'broken' } | { kind: 'note'; note: Note } {
+/**
+ * A short link (/n/<id>) to the note, kept by api/notes.ts for 30 days.
+ * Offline, over the rate limit or without storage, it's the long link instead.
+ */
+export async function shareLink(encoded: string): Promise<string> {
+  try {
+    const response = await fetch('/api/notes', {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: encoded,
+      signal: AbortSignal.timeout(5000),
+    });
+    const { id } = response.ok ? await response.json() : {};
+    if (typeof id === 'string' && SHORT_ID.test(id)) return `${home()}/n/${id}`;
+  } catch {
+    // fall through to the long link
+  }
+  return noteLink(encoded);
+}
+
+const SHORT = /^\/n(\/|$)/;
+const SHORT_ID = /^[A-Za-z0-9]{8}$/;
+
+export type Opened = { kind: 'none' } | { kind: 'broken' } | { kind: 'note'; note: Note };
+
+/** What the page was opened with: a short link, a long one, or no note at all. */
+export async function openLink(): Promise<Opened> {
+  if (!SHORT.test(location.pathname)) return readHash();
+  const id = location.pathname.split('/')[2] ?? '';
+  if (!SHORT_ID.test(id)) return { kind: 'broken' };
+  try {
+    const response = await fetch(`/api/notes?id=${id}`, { signal: AbortSignal.timeout(10000) });
+    const note = response.ok ? decodeNote(await response.text()) : null;
+    return note ? { kind: 'note', note } : { kind: 'broken' };
+  } catch {
+    return { kind: 'broken' };
+  }
+}
+
+/** What the current URL's hash holds: no note at all, a readable one, or a broken one. */
+export function readHash(): Opened {
   if (!/^#n\b/.test(location.hash)) return { kind: 'none' };
   const note = location.hash.startsWith(KEY) ? decodeNote(location.hash.slice(KEY.length)) : null;
   return note ? { kind: 'note', note } : { kind: 'broken' };
 }
 
+/** Back to a plain mirror's address: no note in the hash, no short link. */
 export function clearHash(): void {
-  history.replaceState(null, '', location.pathname + location.search);
+  const path = SHORT.test(location.pathname) ? '/' : location.pathname;
+  history.replaceState(null, '', path + location.search);
 }
 
 export interface Area { x: number; y: number; width: number; height: number }

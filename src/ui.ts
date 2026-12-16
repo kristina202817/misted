@@ -160,6 +160,7 @@ export class UI {
     sheet.append(
       element('p', 'sheet-title', ui.about),
       element('p', 'about-small', ui.privacy),
+      element('p', 'about-small', ui.storage),
       credit,
       button('pill', ui.close, ui.close, () => sheet.close()),
     );
