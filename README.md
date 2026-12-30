@@ -83,3 +83,11 @@ Every push to `main` goes live on Vercel by itself.
 | `src/webgl.ts`, `src/canvas2d.ts`, `src/gl.ts` | the two renderers and WebGL helpers |
 | `src/debug.ts` | tuning panel, loaded only with `?debug=1` |
 | `scripts/` | link preview and icons |
+
+
+## Author
+
+Designed and built by **Kristina Kyrychenko**, UI/UX designer.
+Portfolio: [kristina-kyrychenko.vercel.app](https://kristina-kyrychenko.vercel.app)
+
+© 2026 Kristina Kyrychenko. All rights reserved. See [LICENSE](LICENSE).
